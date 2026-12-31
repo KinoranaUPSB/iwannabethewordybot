@@ -13,6 +13,7 @@
   <h1>i wanna be the wordybot</h1><p class="subtitle">wordy tree trainer</p>
 </header>
 <main>
+<nav id="main-nav" aria-label="Main navigation"><button data-view="train" class="active" aria-current="true">Train</button><button data-view="browse">Browse colorings</button><button data-view="practice">Practice</button><button data-view="speed">Speedrun</button><button data-view="settings">Settings</button></nav>
 <div id="save-error" class="alert" role="alert" hidden></div>
 <section id="deck-missing" class="panel" hidden>
   <h2 id="deck-message" role="status"></h2>
@@ -21,10 +22,9 @@
   <p id="set-count" class="stats"></p>
   <p class="coverage-line"><span id="seen-count"></span> · <span id="learned-count"></span> · <span id="coverage"></span></p>
   <div class="meter"><div id="set-fill"></div></div>
-  <div class="scope-row"><span class="muted">Practice pool:</span><button id="scope-current">Current set</button><button id="scope-all">All seen</button><button id="scope-custom" aria-controls="custom-pool">Custom</button></div>
+  <div class="scope-row"><span class="muted">Practice pool:</span><button id="scope-current">Current set</button><button id="scope-all">All seen</button><button id="scope-custom" aria-controls="custom-pool" aria-expanded="false">Custom</button><span id="unlock-control"><button id="unlock" disabled>Unlock next set</button><span id="unlock-tooltip" role="tooltip"></span></span></div>
   <fieldset id="custom-pool" hidden><legend class="sr-only">Choose practice sets</legend><div id="custom-sets"></div></fieldset>
 </div>
-<nav id="main-nav" aria-label="Main navigation"><button data-view="train" class="active" aria-current="true">Train</button><button data-view="browse">Browse colorings</button><button data-view="practice">Practice</button><button data-view="speed">Speedrun</button><span id="unlock-control"><button id="unlock" disabled>Unlock next set</button><span id="unlock-tooltip" role="tooltip"></span></span><button data-view="settings">Settings</button></nav>
 <section id="train" class="view" hidden>
   <article class="practice panel">
     <div id="card-status" class="eyebrow"></div><div id="board" class="board large" aria-label="Starter coloring"></div>

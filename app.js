@@ -8,7 +8,7 @@ const buttons=(element,items)=>{element.replaceChildren();for(const [label,actio
 const BASE='slate-trainer:v2:'+location.pathname.replace(/index\.html$/,'').replace(/\/$/,'');
 const solverStorage=solver=>solver==='olsen'?BASE:BASE+':'+solver;
 let storageBlocked=false, scheduler;
-let current=null,previous=null,feedback=null,view='train';
+let current=null,previous=null,feedback=null,view='train',customPoolExpanded=true;
 let filter=['*','*','*','*','*'],selectedBrowser=null,swapTarget=null;
 let run=null,runKeys=[],runTimer=null;
 const PRACTICE_GUESSES=6, excludedPracticeSets=new Set(), excludedPracticeCards=new Set();
@@ -51,7 +51,7 @@ function activateDeck(next){
   applyDictionary();loadProgress();
   resetPractice();
   loadPracticeStats();
-  current=null;previous=null;feedback=null;filter=Array(5).fill('*');selectedBrowser=null;swapTarget=null;run=null;runKeys=[];view='train';$('unlock-control').hidden=false;
+  current=null;previous=null;feedback=null;filter=Array(5).fill('*');selectedBrowser=null;swapTarget=null;run=null;runKeys=[];view='train';customPoolExpanded=true;
   for(const id of ['search','transfer','transfer-feedback','weights-feedback','set-size-feedback'])$(id)[id==='search'||id==='transfer'?'value':'textContent']='';
   $('set-filter').value='all';$('status-filter').value='all';$('sort').value='freq';
   $('starter').value=deck.starter;
@@ -218,7 +218,9 @@ function remainingIndicator(words){
 function formatFrequency(count){return (100*count/deck.total).toFixed(2)+'%';}
 function updateCustomPool(){
   const list=$('custom-sets');
-  $('custom-pool').hidden=scheduler.data.practice_scope!=='custom';
+  const expanded=scheduler.data.practice_scope==='custom'&&customPoolExpanded;
+  $('custom-pool').hidden=!expanded;
+  $('scope-custom').setAttribute('aria-expanded',String(expanded));
   while(list.children.length>scheduler.currentNumber)list.lastElementChild.remove();
   while(list.children.length<scheduler.currentNumber){
     const number=list.children.length+1,label=node('label'),checkbox=node('input');
@@ -350,7 +352,13 @@ function changeScope(scope,sets){
     if(!scheduler.seen.length&&scheduler.canIntroduce)readyToStart();else nextCard(false);
   }
 }
-for(const scope of ['current','all','custom'])$('scope-'+scope).addEventListener('click',()=>changeScope(scope));
+for(const scope of ['current','all'])$('scope-'+scope).addEventListener('click',()=>changeScope(scope));
+$('scope-custom').addEventListener('click',()=>{
+  if(scheduler.data.practice_scope==='custom'){
+    customPoolExpanded=!customPoolExpanded;updateCustomPool();return;
+  }
+  customPoolExpanded=true;changeScope('custom');
+});
 $('custom-sets').addEventListener('change',()=>{
   const sets=[...$('custom-sets').querySelectorAll('input:checked')].map(checkbox=>Number(checkbox.value));
   changeScope('custom',sets);
@@ -840,7 +848,7 @@ function switchView(target){
   if(view==='speed'&&run&&!run.failed&&!run.completed){if(!confirm('Abandon this speedrun?'))return;stopTimer();run=null;}
   if(view==='practice')stopPracticeTimer();
   hideHoverPreview();
-  view=target;$('train-controls').hidden=target!=='train';$('unlock-control').hidden=target!=='train';updateNavigation();
+  view=target;$('train-controls').hidden=target!=='train';updateNavigation();
   for(const section of document.querySelectorAll('.view'))section.hidden=section.id!==target;
   if(target==='train'){
     if(!current){if(!scheduler.seen.length&&scheduler.canIntroduce)readyToStart();else nextCard();}
