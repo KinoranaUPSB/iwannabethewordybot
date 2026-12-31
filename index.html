@@ -51,7 +51,7 @@
   <article id="browser-detail" class="panel" hidden><div class="section-head"><h2 id="browser-detail-title"></h2><button id="change-set">Change set…</button></div><p class="hint" id="browser-hint"></p><div class="word-list" id="browser-answers"></div></article>
 </section>
 <section id="practice" class="view" hidden>
-  <div class="section-head"><div><h1>Practice</h1><p class="sub">Play with your chosen colorings or the full answer list.</p></div></div>
+  <div class="section-head"><div><h1>Practice</h1><p class="sub">Practice full Wordy games with your chosen colorings or the full answer list.</p></div></div>
   <article id="practice-setup" class="panel">
     <div class="fields"><label>Answer pool<select id="practice-status"><option value="seen">All seen</option><option value="learned">Learned only</option><option value="all">All possible answers</option></select></label></div>
     <fieldset id="practice-set-options" class="practice-options"><legend>Sets</legend><div id="practice-sets"></div></fieldset>
@@ -69,9 +69,10 @@
     </div>
     <p id="practice-result" role="status"></p>
     <p id="practice-recommendation" class="sub" role="status" hidden></p>
+    <p id="practice-hint-status" class="sr-only" role="status"></p>
     <form id="practice-form"><label class="sr-only" for="practice-guess">Your next guess</label><input id="practice-guess" type="text" class="sr-only" inputmode="none" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5"><button class="sr-only" type="submit" tabindex="-1">Submit guess</button></form>
     <div id="practice-keyboard" class="guess-keyboard" aria-label="Practice keyboard"></div>
-    <div class="buttons center"><button type="button" id="practice-again" class="primary" hidden>Play again</button><button type="button" id="practice-change">Change pool</button></div>
+    <div class="buttons center"><button type="button" id="practice-reveal-next" disabled>Reveal next optimal guess</button><button type="button" id="practice-again" class="primary" hidden>Play again</button><button type="button" id="practice-change">Change pool</button></div>
   </article>
   <article class="panel" aria-labelledby="practice-statistics">
     <h2 id="practice-statistics">Practice statistics</h2>

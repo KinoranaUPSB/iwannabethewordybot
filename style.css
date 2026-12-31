@@ -128,11 +128,13 @@ tbody tr:hover{background:#2c2c2e}
 .guess-board .tile{width:clamp(34px,10vw,46px);height:clamp(34px,10vw,46px);font-size:23px}
 .practice-boards .tile{width:clamp(32px,9vw,42px);height:clamp(32px,9vw,42px)}
 #practice-history .practice-guess-mark{grid-column:1;grid-row:1;justify-self:end;margin-inline-end:5px;font-size:15px;font-weight:bold}
+.practice-guess-mark.hint-used{width:15px;height:15px;background:var(--yellow);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 4.5C6 3 4 3 1.5 3.5v9c2.5-.5 4.5-.5 6.5 1 2-1.5 4-1.5 6.5-1v-9C12 3 10 3 8 4.5zm0 0v9' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
 .remaining-count{grid-column:3;grid-row:1;justify-self:start;margin-inline-start:4px;padding:2px 3px;border-radius:3px;background:#343437;color:var(--muted);font:12px 'Courier New',monospace;cursor:help}
 .remaining-count:hover,.remaining-count:focus-visible{color:var(--fg);outline:1px solid var(--green)}
 #remaining-words{display:flex;flex-wrap:wrap;gap:4px 10px;max-width:250px;margin:0;padding:0;list-style:none;font:13px 'Courier New',monospace}
 .entry-tiles .tile[data-color="*"],#practice-history .tile[data-color="*"]{border-color:#3a3a3c}
 .entry-tiles .tile[data-filled],#practice-history .tile[data-filled]{border-color:#565758;color:var(--fg)}
+#practice-history .tile[data-hint]{color:#85858a}
 #practice-result:empty{margin:0}
 .guess-keyboard{max-width:442px;margin:0 auto 12px}
 #train .board.large,#run-board{margin-bottom:6px}

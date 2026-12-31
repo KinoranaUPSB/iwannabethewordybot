@@ -560,18 +560,25 @@ function practiceRemainingByGuess(line){
     return remaining;
   });
 }
+function nextPracticeGuess(){
+  if(!practiceRound||practiceRound.finished!==null)return null;
+  const {answer,guesses}=practiceRound,steps=deck.lines[answer];
+  if(!guesses.every((guess,index)=>guess===steps[index]?.guess))return null;
+  return steps[guesses.length]?.guess??null;
+}
 function renderPracticeBoard(){
-  const history=$('practice-history'),{answer,guesses,recommended,finished}=practiceRound;
+  const history=$('practice-history'),{answer,guesses,recommended,finished,hint,hintedGuesses}=practiceRound;
   const openerMatched=guesses[0]===deck.starter;
   const line=guesses.map(guess=>({guess,pattern:coloring(guess,answer)}));
   const remainingByGuess=finished===null?null:practiceRemainingByGuess(line);
   const draft=$('practice-guess').value;
+  const draftWithHint=(draft+(hint??'').slice(draft.length)).padEnd(5,' ');
   history.replaceChildren();
   const colors=new Map();
   for(let index=0;index<PRACTICE_GUESSES;index++){
     const word=guesses[index],active=index===guesses.length&&finished===null;
     const pattern=line[index]?.pattern??'*****';
-    const row=guessRow(word??(active?draft.padEnd(5,' '):'     '),pattern);
+    const row=guessRow(word??(active?draftWithHint:'     '),pattern);
     if(word){
       [...word].forEach((letter,i)=>{if(pattern[i]>(colors.get(letter)??''))colors.set(letter,pattern[i]);});
     }else{
@@ -579,15 +586,17 @@ function renderPracticeBoard(){
       if(active){
         [...row.firstElementChild.children].forEach((tile,i)=>{
           if(i<draft.length)tile.dataset.filled='';
+          else if(hint)tile.dataset.hint='';
         });
       }
     }
     const markOpener=index===0&&openerMatched;
     const markSecond=index===1&&word&&recommended&&openerMatched;
-    if(markOpener||markSecond){
+    const usedHint=hintedGuesses.has(index);
+    if(usedHint||markOpener||markSecond){
       const matched=markOpener||word===recommended;
-      const mark=node('span',matched?'✓':'✕','practice-guess-mark '+(matched?'correct':'wrong'));
-      const label=markOpener?'Matched the selected opener':matched?'Matched the recommended second guess':'Missed the recommended second guess';
+      const mark=node('span',usedHint?'':matched?'✓':'✕','practice-guess-mark'+(usedHint?' hint-used':matched?' correct':' wrong'));
+      const label=usedHint?'Hint used':markOpener?'Matched the selected opener':matched?'Matched the recommended second guess':'Missed the recommended second guess';
       mark.setAttribute('role','img');mark.setAttribute('aria-label',label);mark.title=label;row.append(mark);
     }
     if(word&&pattern!=='22222'&&remainingByGuess)row.append(remainingIndicator(remainingByGuess[index]));
@@ -622,6 +631,7 @@ function renderPracticeRound(){
   if(!recommendation.hidden)recommendation.append(document.createTextNode('The recommended second guess was '),node('strong',recommended),document.createTextNode('.'));
   result.className=won?'correct':done?'wrong':'sub';
   $('practice-form').hidden=done;$('practice-again').hidden=!done;
+  const reveal=$('practice-reveal-next');reveal.hidden=done;reveal.disabled=!nextPracticeGuess();
   $('practice-change').textContent=done?'Change pool':'End round and change pool';
   if(done)$('practice-again').focus();else $('practice-guess').focus();
 }
@@ -629,10 +639,16 @@ function startPracticeRound(){
   const {answers}=practiceSelection();if(!answers.length)return;
   const answer=answers[Math.floor(Math.random()*answers.length)];
   const recommended=deck.lines[answer][1]?.guess;
-  practiceRound={answer,pool:answers,recommended,guesses:[],started:performance.now(),finished:null,adjustment:0};
-  $('practice-guess').value='';renderPractice();
+  practiceRound={answer,pool:answers,recommended,guesses:[],hintedGuesses:new Set(),started:performance.now(),finished:null,adjustment:0};
+  $('practice-guess').value='';$('practice-hint-status').textContent='';renderPractice();
 }
 for(const id of ['practice-start','practice-again'])$(id).addEventListener('click',startPracticeRound);
+$('practice-reveal-next').addEventListener('click',()=>{
+  const hint=nextPracticeGuess();if(!hint)return;
+  practiceRound.hint=hint;
+  $('practice-hint-status').textContent='Next optimal guess '+hint;
+  renderPracticeBoard();$('practice-guess').focus();
+});
 $('practice-change').addEventListener('click',()=>{stopPracticeTimer();practiceRound=null;renderPractice();$('practice-status').focus();});
 $('practice-history').addEventListener('click',()=>{if(practiceRound.finished===null)$('practice-guess').focus();});
 $('practice-guess').addEventListener('input',e=>{e.target.value=normalize(e.target.value);renderPracticeBoard();});
@@ -701,7 +717,8 @@ $('practice-form').addEventListener('submit',e=>{
     input.focus();input.setSelectionRange(input.value.length,input.value.length);return;
   }
   const {answer,guesses,started}=practiceRound;
-  guesses.push(guess);input.value='';
+  if(practiceRound.hint)practiceRound.hintedGuesses.add(guesses.length);
+  guesses.push(guess);input.value='';practiceRound.hint=null;$('practice-hint-status').textContent='';
   if(guess===answer||guesses.length===PRACTICE_GUESSES){
     practiceRound.finished=performance.now();
     practiceRound.adjustment=guess===answer?PRACTICE_BONUSES[guesses.length-1]:60;
