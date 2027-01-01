@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#121213"><title>I Wanna Be The Wordy Bot</title>
-<link rel="stylesheet" href="style.css?v=custom-starter">
-<script defer src="core.js?v=answer-lines"></script><script defer src="loader.js?v=custom-starter"></script><script defer src="app.js?v=custom-starter-draft"></script>
+<link rel="stylesheet" href="style.css?v=custom-build-progress">
+<script defer src="core.js?v=answer-lines"></script><script defer src="loader.js?v=custom-starter"></script><script defer src="app.js?v=custom-build-progress"></script>
 </head>
 <body>
 <header class="top">
@@ -158,8 +158,11 @@
     <form id="custom-starter-form">
       <div class="fields"><label>Starting word <input id="custom-starter-word" required maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false"></label></div>
       <button id="custom-starter-build" type="submit" class="primary" disabled>Build tree</button>
-      <progress id="custom-starter-progress" max="100" value="0" aria-label="Tree setup progress" hidden></progress>
-      <p id="custom-starter-status" class="sub" role="status"></p>
+      <div id="custom-starter-building" hidden>
+        <p class="sub">Building tree <span id="custom-starter-percent">0%</span></p>
+        <progress id="custom-starter-progress" max="100" value="0" aria-label="Building tree"></progress>
+      </div>
+      <p id="custom-starter-error" class="sub" role="alert"></p>
     </form>
   </article>
   <div id="deck-settings">

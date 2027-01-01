@@ -111,11 +111,15 @@ function updateCustomBuildButton(){
   const unchanged=deck?.starterChoice===CUSTOM_STARTER&&word===deck.starter;
   $('custom-starter-build').disabled=$('custom-starter-word').disabled||!/^[A-Z]{5}$/.test(word)||unchanged;
 }
+function updateCustomBuildProgress(value){
+  $('custom-starter-progress').value=value;
+  $('custom-starter-percent').textContent=value+'%';
+}
 function cancelCustomBuild(keepProgress=false){
   customWorker?.terminate();customWorker=null;
   if(keepProgress)return;
   $('custom-starter-word').disabled=false;updateCustomBuildButton();
-  $('custom-starter-progress').hidden=true;$('custom-starter-status').textContent='';
+  $('custom-starter-building').hidden=true;$('custom-starter-error').textContent='';
 }
 function readCustomTree(){
   if(customTree)return customTree;
@@ -168,6 +172,7 @@ async function selectDeck(starter,solver,generated=null){
       const next={...await buildDeck(saved.tree,saved.word,answers,{customStarter:true}),solver};
       if(token!==loadToken)return;
       const replacing=generated&&previousCustom&&previousCustom.word!==saved.word;
+      let warning='';
       if(!generated&&!saved.separateProgress){
         if(migrateCustomProgress(next)){
           customTree={...saved,separateProgress:true};
@@ -177,17 +182,18 @@ async function selectDeck(starter,solver,generated=null){
         customTree={...generated,separateProgress:true};
         const stored=putLocal(CUSTOM_TREE_STORAGE,JSON.stringify(customTree));
         const cleared=!stored||!replacing||clearCustomProgress(previousCustom.word);
-        $('custom-starter-status').textContent=!stored?'Tree ready for this session. Browser storage is unavailable.':
-          cleared?'Tree ready.':'Tree ready. The previous word’s progress could not be erased from browser storage.';
+        if(!stored)warning='The custom tree is available for this session. Browser storage is unavailable.';
+        else if(!cleared)warning='The previous word’s progress could not be erased from browser storage.';
       }
       activateDeck(next,starter);
+      if(warning)showError(warning);
     }catch(error){
       if(token!==loadToken)return;
-      $('custom-starter-status').textContent='Could not load the custom tree. '+error.message;
+      $('custom-starter-error').textContent='Could not load the custom tree. '+error.message;
     }finally{
       if(token===loadToken){
         $('custom-starter-word').disabled=false;updateCustomBuildButton();
-        $('custom-starter-progress').hidden=true;
+        $('custom-starter-building').hidden=true;
       }
     }
     return;
@@ -239,13 +245,13 @@ $('custom-starter-form').addEventListener('submit',async event=>{
   updateCustomBuildButton();
   if(button.disabled||$('starter').value!==CUSTOM_STARTER)return;
   const word=customStarterDraft(),token=loadToken;
-  const progress=$('custom-starter-progress'),status=$('custom-starter-status');
+  const errorMessage=$('custom-starter-error');
   button.disabled=true;input.disabled=true;
-  status.textContent='Checking the starting word…';progress.value=0;progress.hidden=false;
+  errorMessage.textContent='';
   function fail(message){
     if(token!==loadToken)return;
     cancelCustomBuild();
-    status.textContent=message;
+    errorMessage.textContent=message;
   }
   try{
     const [answers,allowed]=await Promise.all([loadReference(),loadDictionary()]);
@@ -255,18 +261,15 @@ $('custom-starter-form').addEventListener('submit',async event=>{
     if(previous&&previous!==word&&!confirm('Replace '+previous+' with '+word+'? All saved progress and practice statistics for the previous custom word will be erased.')){
       input.value=previous;cancelCustomBuild();input.focus();return;
     }
+    updateCustomBuildProgress(0);$('custom-starter-building').hidden=false;
     customWorker=new Worker('entropy-worker.js?v=1');
     customWorker.onmessage=({data})=>{
       if(token!==loadToken)return;
       if(data.error){fail('Could not build the tree. '+data.error);return;}
       if(data.tree){
-        progress.value=100;
-        status.textContent='Checking the finished tree…';
+        updateCustomBuildProgress(100);
         selectDeck(CUSTOM_STARTER,'wordybot',{word,tree:data.tree});
-      }else{
-        progress.value=data.value;
-        status.textContent=data.stage+' · '+data.value+'%';
-      }
+      }else updateCustomBuildProgress(data.value);
     };
     customWorker.onerror=()=>fail('Could not run the entropy solver.');
     customWorker.postMessage({starter:word,answers:[...answers],allowed:[...allowed]});

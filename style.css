@@ -211,9 +211,11 @@ dialog::backdrop{background:#0009}
 #deck-missing{max-width:634px;margin:0 auto;padding:18px}
 #deck-missing h2{font-size:17px}
 #custom-starter-word{max-width:12em;text-transform:uppercase}
-#custom-starter-progress{display:block;width:min(100%,320px);margin:10px 0;accent-color:var(--tile-green)}
-#custom-starter-status{margin:6px 0 0}
-#custom-starter-status:empty{margin:0}
+#custom-starter-building{margin-top:10px}
+#custom-starter-building p{margin-bottom:4px}
+#custom-starter-progress{display:block;width:min(100%,320px);accent-color:var(--tile-green)}
+#custom-starter-error{margin:6px 0 0}
+#custom-starter-error:empty{margin:0}
 code{font-family:'Courier New',monospace;overflow-wrap:anywhere}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:540px){body{padding:14px 10px}.top h1{font-size:34px}.board.large .tile{width:52px;height:52px;font-size:25px}.scope-row,nav,.buttons{gap:5px}button,.file-label{padding:8px 9px;font-size:12px}.panel{padding:12px}.table-scroll{padding:0}.meter{margin-left:20px;margin-right:20px}.stats,.coverage-line{font-size:12px}.comparison-row{flex-wrap:wrap}.fields label{min-width:120px}.board.small .tile{width:25px;height:25px;font-size:14px}}
