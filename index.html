@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#121213"><title>I Wanna Be The Wordy Bot</title>
-<link rel="stylesheet" href="style.css">
-<script defer src="core.js"></script><script defer src="loader.js"></script><script defer src="app.js"></script>
+<link rel="stylesheet" href="style.css?v=line-pool">
+<script defer src="core.js?v=terminal-line-progress"></script><script defer src="loader.js?v=full-solve"></script><script defer src="app.js?v=line-focus"></script>
 </head>
 <body>
 <header class="top">
@@ -13,20 +13,20 @@
   <h1>i wanna be the wordybot</h1><p class="subtitle">wordy tree trainer</p>
 </header>
 <main>
-<nav id="main-nav" aria-label="Main navigation"><button data-view="train" class="active" aria-current="true">Train</button><button data-view="browse">Browse colorings</button><button data-view="practice">Practice</button><button data-view="speed">Speedrun</button><button data-view="settings">Settings</button></nav>
+<nav id="main-nav" aria-label="Main navigation"><div id="train-nav-item"><button id="train-tab" data-view="train" class="active" aria-current="true" aria-expanded="false" aria-controls="train-mode-menu">Train <span data-train-arrow aria-hidden="true">▾</span></button><div id="train-mode-menu" role="group" aria-label="Training mode" hidden><button type="button" id="train-mode-second" aria-pressed="true">Second guess</button><button type="button" id="train-mode-line" aria-pressed="false">Full line</button></div></div><button data-view="browse">Browse colorings</button><button data-view="practice">Practice</button><button data-view="speed">Speedrun</button><button data-view="settings">Settings</button></nav>
 <div id="save-error" class="alert" role="alert" hidden></div>
 <section id="deck-missing" class="panel" hidden>
   <h2 id="deck-message" role="status"></h2>
 </section>
+<section id="train" class="view" hidden>
 <div id="train-controls" hidden>
   <p id="set-count" class="stats"></p>
   <p class="coverage-line"><span id="seen-count"></span> · <span id="learned-count"></span> · <span id="coverage"></span></p>
-  <div class="meter"><div id="set-fill"></div></div>
+  <div id="train-meter" class="meter" role="progressbar" aria-label="Weighted coloring progress" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div>
   <div class="scope-row"><span class="muted">Practice pool:</span><button id="scope-current">Current set</button><button id="scope-all">All seen</button><button id="scope-custom" aria-controls="custom-pool" aria-expanded="false">Custom</button><span id="unlock-control"><button id="unlock" disabled>Unlock next set</button><span id="unlock-tooltip" role="tooltip"></span></span></div>
   <fieldset id="custom-pool" hidden><legend class="sr-only">Choose practice sets</legend><div id="custom-sets"></div></fieldset>
 </div>
-<section id="train" class="view" hidden>
-  <article class="practice panel">
+  <article id="train-second" class="practice panel">
     <div id="card-status" class="eyebrow"></div><div id="board" class="board large" aria-label="Starter coloring"></div>
     <form id="guess-form" hidden>
       <label class="sr-only" for="guess">Your next guess</label><input id="guess" class="sr-only" type="text" inputmode="text" enterkeyhint="go" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5">
@@ -37,8 +37,46 @@
     <h2 id="prompt-title" hidden></h2><button id="start-practice" class="primary" hidden>Start practice</button>
     <p id="shown-hint" class="hint" hidden></p><p id="answer-status" role="status"></p>
     <div id="comparison" hidden></div>
-    <div id="after-answer" hidden><p id="answer-detail" class="sub"></p><div id="grade-buttons" class="buttons center"></div><button id="possible" class="text-button">View possible answers</button><div id="possible-list" hidden class="word-list"></div><label for="note">Hint</label><textarea id="note" rows="2"></textarea></div>
+    <div id="after-answer" hidden><p id="answer-detail" class="sub"></p><div id="grade-buttons" class="buttons center"></div><button id="possible" class="text-button">View possible answers</button><button id="train-practice-line" type="button" class="text-button">Practice this line</button><div id="possible-list" hidden class="word-list"></div><label for="note">Hint</label><textarea id="note" rows="2"></textarea></div>
   </article>
+  <div id="train-lines" hidden>
+    <article id="line-setup" class="panel practice">
+      <div class="line-color-row"><button id="line-first-gray" class="text-button" type="button" aria-label="All gray starter coloring">All gray</button><div id="line-first-tiles" class="board large"></div><button id="line-first-clear" class="text-button" type="button" aria-label="Clear starter coloring">Clear</button></div>
+      <div class="line-color-row"><button id="line-second-gray" class="text-button" type="button" aria-label="All gray second coloring">All gray</button><div id="line-second-tiles" class="board large"></div><button id="line-second-clear" class="text-button" type="button" aria-label="Clear second coloring">Clear</button></div>
+      <p class="sub">Leave a coloring blank to select all of its lines.</p>
+      <p id="line-selection-status" class="sub" role="status"></p>
+      <div id="line-picker-progress"><p id="line-picker-stats" class="coverage-line" role="status"></p><div id="line-picker-meter" class="meter" role="progressbar" aria-label="Line progress for the starter coloring" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div></div>
+      <div class="buttons center"><button id="line-start" type="button" class="primary" disabled>Practice these lines</button></div>
+      <label class="line-auto-second"><input id="line-auto-second" type="checkbox" autocomplete="off"> Make the second guess for me</label>
+      <section class="line-recommendations" aria-labelledby="line-recommendations-title">
+        <h2 id="line-recommendations-title">Recommended lines<span id="line-selected-count" class="muted" role="status"></span></h2>
+        <div class="line-recommendation-options">
+          <label>Search <input id="line-recommendation-search" type="search" autocomplete="off"></label>
+          <label>Frequency <select id="line-recommendation-sort"><option value="rare">Least common first</option><option value="common">Most common first</option></select></label>
+          <label><input id="line-include-unseen" type="checkbox"> Include unseen colorings</label>
+        </div>
+        <div id="line-recommendation-rows" class="line-recommendation-rows"></div>
+      </section>
+    </article>
+    <div id="line-session" hidden>
+      <p id="line-active-stats" class="coverage-line"></p><div id="line-active-meter" class="meter" role="progressbar" aria-label="Practice pool progress" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div>
+      <div class="buttons center line-session-actions"><button id="line-back" type="button">Back</button></div>
+      <article id="line-active" class="practice panel">
+        <p id="line-progress" class="sub" role="status" hidden></p>
+        <ol id="line-history" class="guess-board" aria-label="Line guesses"></ol>
+        <form id="line-form" hidden>
+          <label id="line-guess-label" class="sr-only" for="line-guess">Second guess</label>
+          <input id="line-guess" class="sr-only" type="text" inputmode="none" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5">
+          <button class="sr-only" type="submit" tabindex="-1">Submit guess</button>
+        </form>
+        <p id="line-second-result" role="status"></p><p id="line-result" role="status"></p>
+        <div id="line-keyboard" class="guess-keyboard" aria-label="Full line keyboard"></div>
+        <div id="line-answer-area" hidden><h3 id="line-answer-title"></h3><div id="line-answers" class="word-list"></div></div>
+        <div id="line-grade-buttons" class="buttons center" hidden></div>
+        <div class="buttons center"><button id="line-next" class="primary" type="button" hidden>Next line</button></div>
+      </article>
+    </div>
+  </div>
 </section>
 <section id="browse" class="view" hidden>
   <div class="section-head"><h1>Coloring browser</h1></div>
@@ -47,8 +85,8 @@
     <div class="filter-row"><span class="muted">Filter coloring</span><div id="filter-tiles" class="board small"></div><button id="gray-filter">All gray</button><button id="clear-filter">Clear</button></div>
   </article>
   <p id="browser-summary" class="sub"></p>
-  <div class="table-scroll panel"><table><thead><tr><th>Coloring</th><th>Next guess</th><th>Answers</th><th>Frequency</th><th>Status</th><th>Set</th></tr></thead><tbody id="browser-rows"></tbody></table></div>
-  <article id="browser-detail" class="panel" hidden><div class="section-head"><h2 id="browser-detail-title"></h2><button id="change-set">Change set…</button></div><p class="hint" id="browser-hint"></p><div class="word-list" id="browser-answers"></div></article>
+  <div class="table-scroll panel"><table><thead><tr><th>Coloring</th><th>Next guess</th><th>Answers</th><th>Frequency</th><th>Status</th><th>Set</th><th>Lines learned</th></tr></thead><tbody id="browser-rows"></tbody></table></div>
+  <article id="browser-detail" class="panel" hidden><div class="section-head"><h2 id="browser-detail-title"></h2><button id="change-set">Change set…</button></div><p class="hint" id="browser-hint"></p><div class="word-list" id="browser-answers"></div><div class="buttons"><button id="browser-practice-line" type="button">Practice this line</button></div><p id="browser-line-stats" class="coverage-line"></p><div id="browser-line-meter" class="meter" role="progressbar" aria-label="Line progress for the starter coloring" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div></article>
 </section>
 <section id="practice" class="view" hidden>
   <div class="section-head"><div><h1>Practice</h1><p class="sub">Practice full Wordy games with your chosen colorings or the full answer list.</p></div></div>

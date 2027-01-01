@@ -99,6 +99,18 @@ const {Scheduler,Speedrun,encode,decode,DEFAULTS}=require('./core.js');
     assert.deepEqual(migrated.export(),{...resized.export(),web_settings:weightDraft});
   }
 
+  const lineReviews=new Scheduler(deck,null,()=>0).lineReviews;
+  const ambry=Object.values(deck.cards).find(card=>card.guess==='AMBRY').pattern;
+  const dilly=Object.values(deck.cards).find(card=>card.guess==='DILLY').pattern;
+  const ambryLines=lineReviews.keys.filter(key=>key.startsWith(ambry+'/')).slice(0,2);
+  const dillyLine=lineReviews.keys.find(key=>key.startsWith(dilly+'/'));
+  for(const key of [...ambryLines,dillyLine])lineReviews.grade(key,'easy',{now:T});
+  assert.deepEqual(lineReviews.choose(null,T,{keys:ambryLines}),{key:ambryLines[0],kind:'ahead'});
+  for(let turn=0;turn<2;turn++){
+    assert.deepEqual(lineReviews.choose(null,T,{keys:[dillyLine]}),{key:dillyLine,kind:'ahead'});
+  }
+  assert.deepEqual(lineReviews.choose(null,T,{keys:ambryLines}),{key:ambryLines[1],kind:'ahead'});
+
   const allSets=new Scheduler(deck);
   for(const [i,key] of keys.entries()){
     if(i>0&&i%20===0)assert.equal(allSets.unlock(),Math.min(20,keys.length-i));

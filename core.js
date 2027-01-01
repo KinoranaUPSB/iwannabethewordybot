@@ -20,7 +20,7 @@
       const firstSet=Math.min(BATCH,this.keys.length);
       this.data={version:2,deck:deck.signature,practice_scope:'current',practice_sets:[1],introduction_order:[],speedrun_pass:[],speedrun_bests:{},set_size:firstSet,set_sizes:[firstSet],unlocked_total:firstSet,cards:{},web_settings:{...DEFAULTS}};
       if(saved) this.import(saved);
-      else this.setSettings(DEFAULTS);
+      else{this.setSettings(DEFAULTS);this.initLineReviews();}
     }
     import(raw){
       const {signature,previousSignature}=this.deck;
@@ -60,10 +60,67 @@
       const settings={...raw.web_settings};
       if(['custom','customDescending'].includes(settings.newMode))settings.newMode='weighted';
       this.setSettings(settings);
+      this.initLineReviews(raw.line_reviews,raw.learned_lines);
       this.reviewed.clear();this.preferNew=true;
     }
-    export(){return clone(this.data);}
+    initLineReviews(saved,legacy){
+      this.lineReviews=null;
+      if(!this.deck.thirdGuessBranches)return;
+      const cards={};
+      for(const [first,branches] of Object.entries(this.deck.thirdGuessBranches)){
+        for(const branch of Object.values(branches)){
+          if(branch.guess)cards[first+'/'+branch.pattern]={count:branch.answers.length};
+        }
+      }
+      const size=Object.keys(cards).length;
+      if(!size)return;
+      // Line cards use the same scheduler and share one unlocked pool.
+      const signature=this.deck.signature+':lines';
+      const previousSignature=this.deck.previousSignature?this.deck.previousSignature+':lines':undefined;
+      const reviews=new Scheduler({cards,signature,previousSignature},saved,this.rng);
+      reviews.data.set_size=size;reviews.data.set_sizes=[size];reviews.data.unlocked_total=size;
+      reviews.scope('all');
+      this.lineReviews=reviews;
+      if(!saved&&Array.isArray(legacy)){
+        for(const key of new Set(legacy)){
+          if(typeof key==='string'&&Object.hasOwn(cards,key))reviews.grade(key,'easy');
+        }
+      }
+    }
+    export(){
+      const data=clone(this.data);
+      if(this.lineReviews)data.line_reviews=this.lineReviews.export();
+      return data;
+    }
     state(k){return this.data.cards[k]||defaultReview();}
+    lineReviewState(first,branch){
+      if(branch.guess)return this.lineReviews?.state(first+'/'+branch.pattern);
+      const state=this.state(first);
+      // The opener's feedback is visible before the second guess is reviewed.
+      return state.attempts>0||state.phase!=='new'?state:undefined;
+    }
+    lineLearned(first,second){
+      const branch=this.deck.thirdGuessBranches?.[first]?.[second];
+      return Boolean(branch&&this.lineReviewState(first,branch)?.phase==='review');
+    }
+    lineProgress(first,now=timestamp()){
+      const groups=this.deck.thirdGuessBranches??{},global=first===null;
+      const starters=global?Object.keys(groups):[first];
+      const solved=(global||first==='22222')&&this.deck.solvedAnswer?1:0;
+      let seen=solved,learned=solved,due=0,total=solved;
+      for(const starter of starters){
+        for(const branch of Object.values(groups[starter]??{})){
+          const count=global?branch.answers.length:1;
+          total+=count;
+          const state=this.lineReviewState(starter,branch);
+          if(!state?.first_seen)continue;
+          seen+=count;
+          if(state.phase==='review')learned+=count;
+          if(branch.guess&&state.due<=now)due++;
+        }
+      }
+      return {seen,learned,due,total};
+    }
     get seen(){return this.data.introduction_order.slice();}
     get currentNumber(){return this.data.set_sizes.length;}
     get currentKeys(){return this.data.introduction_order.slice(this.data.unlocked_total-this.currentLimit);}
@@ -139,18 +196,27 @@
       return count**settings.newPower;
     }
     reviewWeight(key,power=this.data.web_settings.reviewPower){return this.cards[key].count**power;}
-    queues(now=timestamp()){
-      const unseen=this.keys.filter(k=>!this.data.cards[k]);
-      const eligible=this.practiceKeys;
+    queues(now=timestamp(),keys=null){
+      const unseen=(keys??this.keys).filter(k=>!this.data.cards[k]);
+      const eligible=keys?keys.filter(k=>this.data.cards[k]):this.practiceKeys;
       return {due:eligible.filter(k=>this.state(k).due<=now),future:eligible.filter(k=>this.state(k).due>now),unseen,allowance:this.allowance};
     }
-    choose(previous=null,now=timestamp()){
-      const {due,future,unseen}=this.queues(now),alternate=this.data.practice_scope==='current',canNew=this.canIntroduce;
+    choose(previous=null,now=timestamp(),{keys=null,allowNew=true}={}){
+      const {due,future,unseen}=this.queues(now,keys),alternate=this.data.practice_scope==='current';
+      const canNew=allowNew&&this.canIntroduce&&unseen.length>0;
       let pool,kind;
       if(alternate&&canNew&&this.preferNew){pool=unseen;kind='new';}
       else if(due.length){pool=due;kind='due';}
       else if(canNew){pool=unseen;kind='new';}
-      else if(future.length){pool=future.filter(k=>!this.reviewed.has(k));if(!pool.length){this.reviewed.clear();pool=future;}kind='ahead';}
+      else if(future.length){
+        pool=future.filter(k=>!this.reviewed.has(k));
+        if(!pool.length){
+          if(keys===null)this.reviewed.clear();
+          else for(const key of future)this.reviewed.delete(key);
+          pool=future;
+        }
+        kind='ahead';
+      }
       else return null;
       if(pool.length>1&&pool.includes(previous))pool=pool.filter(k=>k!==previous);
       if(kind==='due'){const urgent=pool.filter(k=>now-this.state(k).due>=DAY);if(urgent.length)pool=urgent;}

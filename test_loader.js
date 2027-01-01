@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {Scheduler,encode,decode}=require('./core.js');
-const {STARTERS,coloring,parseTree,buildDeck,referenceAnswers,treePath}=require('./loader.js');
+const {STARTERS,coloring,parseTree,buildDeck,referenceAnswers,treePath,equallyGoodGuess}=require('./loader.js');
 const ref=new Set(fs.readFileSync('wordle_answers.txt','utf8').toUpperCase().trim().split(/\s+/));
 const allowed=new Set(fs.readFileSync('wordle_allowed.txt','utf8').toUpperCase().trim().split(/\s+/));
 const removed=['GIPSY','GYPSY'];
@@ -47,6 +47,70 @@ function assertSolverLines(deck,tree){
     const wordy=await buildDeck(wordyTree,starter,ref);
     assertSolverLines(d,olsenTree);
     assertSolverLines(wordy,wordyTree);
+    if(starter==='SLATE'){
+      const pattern=coloring(starter,'ELATE');
+      for(const [solver,deck] of [['olsen',d],['wordybot',wordy]]){
+        const card=deck.cards[pattern];
+        assert.deepEqual(card.answers,['ELATE','PLATE']);
+        assert.equal(card.guess,'ELATE');
+        assert(equallyGoodGuess('PLATE',card.guess,card.answers,solver,allowed));
+        assert(!equallyGoodGuess('CRANE',card.guess,card.answers,solver,allowed));
+        assert(!equallyGoodGuess('PLATE','ELATE',['ELATE'],solver,allowed));
+        const third=Object.values(deck.thirdGuessBranches['00000']).find(branch=>branch.answers.length===2);
+        const alternate=third.answers.find(answer=>answer!==third.guess);
+        assert(equallyGoodGuess(alternate,third.guess,third.answers,solver,allowed));
+      }
+    }
+    for(const candidate of [d,wordy]){
+      for(const [first,groups] of Object.entries(candidate.thirdGuessBranches)){
+        const card=candidate.cards[first];
+        assert.deepEqual(Object.values(groups).flatMap(group=>group.answers).sort(),card.answers);
+        for(const [second,group] of Object.entries(groups)){
+          for(const answer of group.answers){
+            const [,step,third]=candidate.lines[answer];
+            assert.deepEqual(step,{guess:card.guess,pattern:second});
+            assert.equal(group.guess,third?.guess??null);
+          }
+        }
+      }
+    }
+    const lines=new Scheduler(d);
+    const singleton=Object.values(d.cards).find(card=>card.count===1);
+    const mixed=Object.values(d.cards).find(card=>card.count>1&&d.thirdGuessBranches[card.pattern]['22222']);
+    const shortLines=[singleton,mixed];
+    const starterSolved=d.solvedAnswer?1:0;
+    assert.deepEqual(lines.lineProgress(null),{seen:starterSolved,learned:starterSolved,due:0,total:d.total});
+    for(const card of shortLines){
+      const first=card.pattern,total=Object.keys(d.thirdGuessBranches[first]).length;
+      assert.equal(lines.lineLearned(first,'22222'),false);
+      assert.deepEqual(lines.lineProgress(first),{seen:0,learned:0,due:0,total});
+      lines.introduce(first);
+      assert.deepEqual(lines.lineProgress(first),{seen:0,learned:0,due:0,total});
+      lines.grade(first,'again');
+      assert.deepEqual(lines.lineProgress(first),{seen:1,learned:0,due:0,total});
+      lines.grade(first,'easy');
+      assert(lines.lineLearned(first,'22222'));
+      assert.deepEqual(lines.lineProgress(first),{seen:1,learned:1,due:0,total});
+    }
+    assert.deepEqual(new Scheduler(d,lines.export()).lineProgress(null),
+      {seen:starterSolved+2,learned:starterSolved+2,due:0,total:d.total});
+    const first=d.cards['00000'].pattern;
+    const branch=Object.values(d.thirdGuessBranches[first]).find(branch=>branch.guess);
+    assert.equal(lines.lineLearned(first,branch.pattern),false);
+    const lineKey=first+'/'+branch.pattern,reviews=lines.lineReviews,now=1800000000;
+    assert.equal(reviews.choose(null,now,{allowNew:false}),null);
+    assert.deepEqual(reviews.choose(null,now,{keys:[lineKey]}),{key:lineKey,kind:'new'});
+    reviews.introduce(lineKey,now);
+    assert.equal(lines.lineProgress(first,now).due,1);
+    assert.equal(reviews.choose(null,now,{allowNew:false}).kind,'due');
+    reviews.grade(lineKey,'good',{now});
+    assert.equal(reviews.state(lineKey).phase,'learning');
+    assert.equal(reviews.choose(null,now,{allowNew:false}).kind,'ahead');
+    assert.equal(reviews.choose(null,now+601,{allowNew:false}).kind,'due');
+    reviews.grade(lineKey,'good',{now:now+601});
+    assert(new Scheduler(d,lines.export()).lineLearned(first,branch.pattern));
+    const old=lines.export();delete old.line_reviews;old.learned_lines=[lineKey];
+    assert(new Scheduler(d,old).lineLearned(first,branch.pattern));
     assert.equal(d.total,2313);
     assert.equal(d.solvedAnswer,ref.has(starter)?starter:null);
     assert.equal(Object.values(d.cards).reduce((n,c)=>n+c.count,0),2313-(d.solvedAnswer?1:0));

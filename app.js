@@ -1,6 +1,6 @@
 'use strict';
 const {Scheduler,Speedrun,encode,decode,formatTime,duration,DEFAULTS}=SlateCore;
-const {STARTERS,SOLVERS,treePath,parseTree,buildDeck,coloring,referenceAnswers}=TrainerDeck;
+const {STARTERS,SOLVERS,treePath,parseTree,buildDeck,coloring,referenceAnswers,equallyGoodGuess,nextOptimalGuess}=TrainerDeck;
 let deck=null,cards={},entries={},STORAGE;
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -9,6 +9,9 @@ const BASE='slate-trainer:v2:'+location.pathname.replace(/index\.html$/,'').repl
 const solverStorage=solver=>solver==='olsen'?BASE:BASE+':'+solver;
 let storageBlocked=false, scheduler;
 let current=null,previous=null,feedback=null,view='train',customPoolExpanded=true;
+let trainMode='second',lineFirst='*****',lineRun=null;
+const lineSecond=Array(5).fill('*'),includedStarters=new Map(),lineInclusionInputs=new Map();
+let expandedLineStarter=null;
 let filter=['*','*','*','*','*'],selectedBrowser=null,swapTarget=null;
 let run=null,runKeys=[],runTimer=null;
 const PRACTICE_GUESSES=6, excludedPracticeSets=new Set(), excludedPracticeCards=new Set();
@@ -47,17 +50,18 @@ function loadProgress(){
 function activateDeck(next){
   deck=next;cards=deck.cards;entries={...cards};
   if(deck.solvedAnswer)entries['22222']={pattern:'22222',guess:'Solved',count:1,answers:[deck.solvedAnswer]};
-  knownWords=new Set([deck.starter,...Object.values(cards).flatMap(c=>[c.guess,...c.answers])]);
+  knownWords=new Set(Object.values(deck.lines).flatMap(line=>line.map(step=>step.guess)));
   applyDictionary();loadProgress();
   resetPractice();
   loadPracticeStats();
+  trainMode='second';lineFirst='*****';lineRun=null;clearLineSelection();expandedLineStarter=null;setTrainModes(false);
   current=null;previous=null;feedback=null;filter=Array(5).fill('*');selectedBrowser=null;swapTarget=null;run=null;runKeys=[];view='train';customPoolExpanded=true;
   for(const id of ['search','transfer','transfer-feedback','weights-feedback','set-size-feedback'])$(id)[id==='search'||id==='transfer'?'value':'textContent']='';
   $('set-filter').value='all';$('status-filter').value='all';$('sort').value='freq';
   $('starter').value=deck.starter;
   $('solver').value=deck.solver;
   document.title=deck.starter+' · '+SOLVERS[deck.solver]+' — Wordle recall trainer';
-  $('deck-missing').hidden=true;$('train').hidden=false;$('train-controls').hidden=false;$('main-nav').hidden=false;
+  $('deck-missing').hidden=true;$('train').hidden=false;$('main-nav').hidden=false;renderTrainMode();
   for(const b of document.querySelectorAll('nav button[data-view]'))b.disabled=false;
   updateNavigation();
   putLocal(BASE+':starter',deck.starter);
@@ -70,6 +74,7 @@ async function selectDeck(starter,solver){
     $('starter').value=deck.starter;$('solver').value=deck.solver;return;
   }
   if(scheduler&&current&&feedback?.hit&&!feedback.committed)commitRating('good');
+  if(scheduler)commitLineRating('good');
   if(scheduler)save();
   hideHoverPreview();stopTimer();stopPracticeTimer();run=null;current=null;feedback=null;scheduler=null;deck=null;
   const token=++loadToken;
@@ -229,16 +234,25 @@ function updateCustomPool(){
   }
   for(const checkbox of list.querySelectorAll('input'))checkbox.checked=scheduler.data.practice_sets.includes(Number(checkbox.value));
 }
+function renderProgressMeter(id,seen,learned,total){
+  const meter=$(id),seenPercent=total?100*seen/total:0,learnedPercent=total?100*learned/total:0;
+  meter.children[0].style.width=learnedPercent+'%';
+  meter.children[1].style.width=(seenPercent-learnedPercent)+'%';
+  meter.setAttribute('aria-valuenow',String(Math.round(learnedPercent)));
+  meter.setAttribute('aria-valuetext',Math.round(learnedPercent)+'% learned, '+Math.round(seenPercent)+'% seen');
+}
 function updateStats(){
   const count=scheduler.currentKeys.length,limit=scheduler.currentLimit,learned=scheduler.seen.filter(k=>scheduler.state(k).phase==='review');
   const due=scheduler.queues().due.length;
   const currentLearned=scheduler.currentKeys.filter(k=>scheduler.state(k).phase==='review').length;
-  const coverage=100*learned.reduce((sum,k)=>sum+cards[k].count,0)/Object.values(cards).reduce((sum,c)=>sum+c.count,0);
+  const weight=keys=>keys.reduce((sum,k)=>sum+cards[k].count,0);
+  const learnedWeight=weight(learned),totalWeight=weight(Object.keys(cards));
+  const coverage=100*learnedWeight/totalWeight;
   $('set-count').textContent='Set '+scheduler.currentNumber+': '+count+'/'+limit+' introduced · '+currentLearned+'/'+limit+' learned   •   '+due+' due';
   $('seen-count').textContent=scheduler.seen.length+'/'+Object.keys(cards).length+' introduced';
   $('learned-count').textContent=learned.length+' learned';
   $('coverage').textContent=coverage.toFixed(1)+'% weighted coverage';
-  $('set-fill').style.width=coverage+'%';
+  renderProgressMeter('train-meter',weight(scheduler.seen),learnedWeight,totalWeight);
   $('scope-current').textContent='Current set ('+count+')';$('scope-all').textContent='All seen ('+scheduler.seen.length+')';
   for(const scope of ['current','all','custom']){
     const active=scheduler.data.practice_scope===scope,button=$('scope-'+scope);
@@ -300,6 +314,11 @@ function commitRating(rating){
   scheduler.grade(current.key,rating,{ahead:current.kind==='ahead'});
   feedback.committed=true;save();updateStats();
 }
+function matchesRecommendation(word,expected,answers,previousGuesses){
+  if(word===expected)return true;
+  const upperBound=answers.reduce((sum,answer)=>sum+deck.lines[answer].length-previousGuesses,0);
+  return equallyGoodGuess(word,expected,answers,deck.solver,allowedWords,upperBound);
+}
 function answer(word,reveal=false){
   if(!current||feedback)return;
   word=normalize(word);
@@ -308,10 +327,10 @@ function answer(word,reveal=false){
     $('answer-status').className='hint';
     $('guess').focus();$('guess').setSelectionRange(word.length,word.length);return;
   }
-  const c=cards[current.key], hit=!reveal&&word===c.guess;feedback={hit,committed:false};
+  const c=cards[current.key], hit=!reveal&&matchesRecommendation(word,c.guess,c.answers,1);feedback={hit,committed:false};
   $('guess').disabled=true;$('guess-form').hidden=reveal;
   $('train-guess-actions').hidden=true;
-  $('answer-status').textContent=(hit?'Correct! ':reveal?'Revealed: ':'Incorrect. ') + c.guess;
+  $('answer-status').textContent=(hit?(word===c.guess?'Correct! ':'Just as good as optimal: '):reveal?'Revealed: ':'Incorrect. ') + c.guess;
   $('answer-status').className=hit?'correct':'wrong';
   $('answer-detail').textContent=c.count+' possible '+(c.count===1?'answer':'answers')+' · '+formatFrequency(c.count)+' of games';
   const comparison=$('comparison');comparison.replaceChildren();
@@ -323,6 +342,7 @@ function answer(word,reveal=false){
   }
   $('after-answer').hidden=false;$('possible-list').hidden=true;$('note').value=scheduler.state(current.key).note;
   renderAnswers($('possible-list'),c.answers);
+  $('train-practice-line').hidden=!canPracticeLine(current.key);
   if(hit){
     const ahead=current.kind==='ahead',practiceOnly=scheduler.practiceOnly(current.key,ahead);
     if(practiceOnly){commitRating('good');buttons($('grade-buttons'),[['Next card ↵',nextCard,'primary']]);}
@@ -369,11 +389,408 @@ $('unlock').addEventListener('click',()=>{
   save();updateStats();if(!current)nextCard();
 });
 document.addEventListener('keydown',e=>{
-  if(view!=='train'||e.key!=='Enter'||!feedback||['TEXTAREA','INPUT','BUTTON','SELECT'].includes(document.activeElement?.tagName)||
+  if(view!=='train'||trainMode!=='second'||e.key!=='Enter'||!feedback||['TEXTAREA','INPUT','BUTTON','SELECT'].includes(document.activeElement?.tagName)||
      document.activeElement?.classList.contains('answer-word'))return;
   e.preventDefault();if(!feedback.committed)commitRating('good');nextCard();
 });
-window.addEventListener('pagehide',()=>{if(current&&feedback?.hit&&!feedback.committed)commitRating('good');});
+window.addEventListener('pagehide',()=>{
+  if(current&&feedback?.hit&&!feedback.committed)commitRating('good');
+  if(scheduler)commitLineRating('good');
+});
+
+function playableLineBranches(pattern){
+  return Object.values(deck.thirdGuessBranches[pattern]??{}).filter(branch=>branch.guess);
+}
+function canPracticeLine(pattern){
+  return playableLineBranches(pattern).length>0;
+}
+function lineProgress(pattern){
+  const {learned,total}=scheduler.lineProgress(pattern);
+  return learned+'/'+total;
+}
+function showLineProgress(first,stats,meter){
+  renderLineProgress(stats,meter,scheduler.lineProgress(first));
+}
+function renderLineProgress(stats,meter,{learned,seen,due,total}){
+  const percent=total?Math.round(100*learned/total):0;
+  $(stats).textContent=learned+'/'+total+' lines learned ('+percent+'%) · '+seen+' seen · '+due+' due';
+  renderProgressMeter(meter,seen,learned,total);
+}
+function lineReviewProgress(reviews,keys){
+  const now=Date.now()/1000;
+  let learned=0,seen=0,due=0;
+  for(const key of keys){
+    const state=reviews.state(key);
+    if(!state.first_seen)continue;
+    seen++;
+    if(state.phase==='review')learned++;
+    if(state.due<=now)due++;
+  }
+  return {learned,seen,due,total:keys.length};
+}
+function showLinePoolProgress(groups,stats='line-active-stats',meter='line-active-meter'){
+  const reviews=scheduler.lineReviews,keys=groups?.flat()??reviews.seen;
+  renderLineProgress(stats,meter,lineReviewProgress(reviews,keys));
+}
+function showGlobalLineProgress(){
+  const {learned,seen,due,total}=scheduler.lineProgress(null);
+  $('line-picker-stats').textContent='All seen lines ('+seen+'/'+total+') · '+due+' due';
+  renderProgressMeter('line-picker-meter',seen,learned,total);
+}
+function matchesColorFilter(pattern,colors){
+  return colors.every((color,index)=>color==='*'||pattern[index]===color);
+}
+function renderColorFilter(element,word,colors,refresh,cycle=['*','0','1','2']){
+  renderTiles(element,word,colors.join(''),null,index=>{
+    const focused=document.activeElement===element.children[index];
+    colors[index]=cycle[(cycle.indexOf(colors[index])+1)%cycle.length];
+    refresh();
+    if(focused)element.children[index]?.focus();
+  });
+}
+function clearLineSelection(){
+  lineSecond.fill('*');includedStarters.clear();
+}
+function lineReviewKeys(first,chosen=null){
+  return playableLineBranches(first).filter(branch=>chosen===null||chosen.has(branch.pattern))
+    .map(branch=>first+'/'+branch.pattern);
+}
+function includedLineGroups(){
+  return [...includedStarters].map(([first,chosen])=>lineReviewKeys(first,chosen));
+}
+function reflectLineInclusions(){
+  lineSecond.fill('*');
+  lineFirst=includedStarters.size===1?includedStarters.keys().next().value:'*****';
+  const keys=includedLineGroups().flat();
+  if(keys.length===1)lineSecond.splice(0,5,...keys[0].split('/')[1]);
+  renderLineSetup();
+}
+function syncLineInclusions(){
+  for(const {first,pattern,input} of lineInclusionInputs.values()){
+    const chosen=includedStarters.get(first);
+    input.checked=pattern===null?chosen===null:chosen===null||Boolean(chosen?.has(pattern));
+    if(pattern===null)input.indeterminate=Boolean(chosen);
+  }
+  const count=includedLineGroups().reduce((total,keys)=>total+keys.length,0);
+  $('line-selected-count').textContent=count?' · '+count+' selected':'';
+}
+function selectedLineColoring(){
+  return lineSecond.every(color=>color==='*')?null:lineSecond.join('');
+}
+function renderLineSetup(){
+  $('line-setup').hidden=false;$('line-session').hidden=true;
+  const first=$('line-first-tiles'),second=$('line-second-tiles'),card=cards[lineFirst];
+  const allSeen=lineFirst==='*****',reviews=scheduler.lineReviews;
+  const playable=playableLineBranches(lineFirst),selection=selectedLineColoring();
+  const complete=selection!==null&&!selection.includes('*');
+  const valid=complete&&playable.some(branch=>branch.pattern===selection);
+  const colors=[...lineFirst];
+  renderColorFilter(first,deck.starter,colors,()=>{
+    lineFirst=colors.join('');clearLineSelection();renderLineSetup();
+  });
+  if(playable.length){
+    renderColorFilter(second,complete&&!valid?'•••••':card.guess,lineSecond,()=>{
+      includedStarters.clear();renderLineSetup();
+    });
+  }else renderTiles(second,'•••••','*****');
+  $('line-second-gray').disabled=!playable.length;
+  $('line-second-clear').disabled=selection===null&&!includedStarters.size;
+  $('line-start').disabled=!includedStarters.size&&(allSeen?!reviews?.seen.length:!playable.length||(selection!==null&&!valid));
+  $('line-selection-status').textContent=includedStarters.size||allSeen?'':lineFirst.includes('*')?'Set all five starter colors or clear this row.':!playable.length
+    ?(card||lineFirst==='22222'&&deck.solvedAnswer?'This coloring already solves in two guesses or fewer.':'No answers match this starter coloring.')
+    :complete&&!valid?'No third-guess line matches this coloring.':selection!==null&&!complete?'Set all five colors or clear this row.':'';
+  syncLineInclusions();
+  const poolSelected=includedStarters.size>0;
+  const starterProgress=card||lineFirst==='22222'&&deck.solvedAnswer;
+  $('line-picker-progress').hidden=!poolSelected&&!allSeen&&!starterProgress;
+  $('line-picker-meter').setAttribute('aria-label',poolSelected?'Selected practice pool progress':
+    allSeen?'Global line progress':'Line progress for the starter coloring');
+  if(poolSelected)showLinePoolProgress(includedLineGroups(),'line-picker-stats','line-picker-meter');
+  else if(allSeen)showGlobalLineProgress();
+  else if(starterProgress)showLineProgress(lineFirst,'line-picker-stats','line-picker-meter');
+}
+function renderLineRecommendations(){
+  const showUnseen=$('line-include-unseen').checked,order=$('line-recommendation-sort').value==='common'?-1:1;
+  const list=$('line-recommendation-rows'),reviews=scheduler.lineReviews;
+  const query=$('line-recommendation-search').value.trim().toUpperCase();
+  const starters=[];
+  for(const card of Object.values(cards)){
+    if(!showUnseen&&!scheduler.state(card.pattern).first_seen)continue;
+    const branches=playableLineBranches(card.pattern);
+    const matchesStarter=!query||card.pattern.includes(query)||card.guess.includes(query);
+    const visible=matchesStarter?branches:branches.filter(branch=>branch.pattern.includes(query)||
+      branch.guess.includes(query)||branch.answers.some(answer=>answer.includes(query)));
+    if(visible.length||query&&matchesStarter&&!branches.length)starters.push({card,branches,visible});
+  }
+  starters.sort((a,b)=>order*(a.card.count-b.card.count)||a.card.pattern.localeCompare(b.card.pattern));
+  const scrollTop=list.scrollTop,groups=new Map(),now=Date.now()/1000;
+  list.replaceChildren();lineInclusionInputs.clear();
+  if(!starters.length){list.append(node('p',query?'No matching lines.':'No lines from seen starter colorings.','sub'));syncLineInclusions();return;}
+  function updateGroup(first,group,expanded){
+    const {card,branches,visible,row,arrow,panel,children}=group;
+    if(expanded&&!children.children.length){
+      visible.sort((a,b)=>order*(a.answers.length-b.answers.length)||a.pattern.localeCompare(b.pattern));
+      for(const branch of visible){
+        const state=reviews.state(first+'/'+branch.pattern);
+        const status=!state.first_seen?'New':state.due<=now?'Due':state.phase==='review'?'Learned':'Learning';
+        const option=node('label',undefined,'line-recommendation-row line-recommendation-child');
+        const input=node('input');input.type='checkbox';
+        const tiles=node('span',undefined,'board small');
+        renderTiles(tiles,card.guess,branch.pattern);
+        const count=branch.answers.length;
+        const label=count+' '+(count===1?'answer':'answers')+' · '+status;
+        input.setAttribute('aria-label','Include '+tiles.getAttribute('aria-label')+' · Third guess '+branch.guess+' · '+label);
+        option.append(input,tiles,node('strong',branch.guess,'line-recommendation-guess'),node('span',label,'muted'));children.append(option);
+        lineInclusionInputs.set(first+'/'+branch.pattern,{first,pattern:branch.pattern,input});
+        input.addEventListener('change',()=>{
+          const previous=includedStarters.get(first);
+          const chosen=previous===null?new Set(branches.map(item=>item.pattern)):new Set(previous);
+          if(input.checked)chosen.add(branch.pattern);else chosen.delete(branch.pattern);
+          if(chosen.size)includedStarters.set(first,chosen.size===branches.length?null:chosen);
+          else includedStarters.delete(first);
+          reflectLineInclusions();
+        });
+      }
+    }
+    row.setAttribute('aria-expanded',String(expanded));arrow.textContent=expanded?'▾':'▸';
+    panel.classList.toggle('expanded',expanded);panel.inert=!expanded;
+  }
+  for(const {card,branches,visible} of starters){
+    const first=card.pattern,{learned,total}=scheduler.lineProgress(first,now);
+    const row=node('button',undefined,'line-recommendation-row');row.type='button';
+    const tiles=node('span',undefined,'board small'),arrow=node('span',undefined,'muted');
+    board(tiles,first);arrow.setAttribute('aria-hidden','true');
+    const label=card.count+' answers · '+learned+'/'+total+' lines learned';
+    row.setAttribute('aria-label',tiles.getAttribute('aria-label')+' · Second guess '+card.guess+' · '+label);
+    const panel=node('div',undefined,'line-recommendation-children');
+    panel.id='recommended-lines-'+first;
+    if(visible.length)row.setAttribute('aria-controls',panel.id);
+    const children=node('div');panel.append(children);
+    row.append(tiles,node('strong',card.guess,'line-recommendation-guess'),node('span',label,'muted'));
+    if(visible.length)row.append(arrow);
+    const entry=node('div',undefined,'line-recommendation-parent'),input=node('input');input.type='checkbox';
+    input.setAttribute('aria-label','Include '+tiles.getAttribute('aria-label'));
+    input.disabled=!visible.length;
+    input.addEventListener('change',()=>{
+      if(input.checked)includedStarters.set(first,null);else includedStarters.delete(first);
+      reflectLineInclusions();
+    });
+    lineInclusionInputs.set(first,{first,pattern:null,input});
+    entry.append(input,row);
+    const item=node('div');item.append(entry,panel);list.append(item);
+    const group={card,branches,visible,row,arrow,panel,children};groups.set(first,group);
+    if(visible.length)updateGroup(first,group,first===expandedLineStarter);
+    row.addEventListener('click',()=>{
+      const previous=expandedLineStarter;
+      expandedLineStarter=visible.length&&previous!==first?first:null;
+      if(previous&&previous!==first&&groups.has(previous))updateGroup(previous,groups.get(previous),false);
+      if(!includedStarters.size&&lineFirst!==first){lineFirst=first;clearLineSelection();}
+      if(visible.length)updateGroup(first,group,expandedLineStarter===first);
+      renderLineSetup();
+    });
+  }
+  list.scrollTop=scrollTop;syncLineInclusions();
+}
+$('line-recommendation-search').addEventListener('input',renderLineRecommendations);
+$('line-include-unseen').addEventListener('change',renderLineRecommendations);
+$('line-recommendation-sort').addEventListener('change',renderLineRecommendations);
+function renderTrainMode(){
+  const full=trainMode==='line';
+  $('train-controls').hidden=full;$('train-second').hidden=full;$('train-lines').hidden=!full;
+  for(const mode of ['second','line']){
+    const button=$('train-mode-'+mode),active=trainMode===mode;
+    button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
+  }
+  if(full){
+    if(!lineRun){renderLineSetup();renderLineRecommendations();}
+    else{
+      showLinePoolProgress(lineRun.groups);
+      if(lineRun.stage<4)$('line-guess').focus();
+    }
+  }
+}
+function openFullLine(pattern){
+  if(!canPracticeLine(pattern))return;
+  commitLineRating('good');lineFirst=pattern;lineRun=null;trainMode='line';
+  clearLineSelection();
+  if(view==='train'){hideHoverPreview();renderTrainMode();}else switchView('train');
+  $('line-start').focus();
+}
+for(const mode of ['second','line'])$('train-mode-'+mode).addEventListener('click',()=>{
+  setTrainModes(false);
+  if(view!=='train'){
+    const previousMode=trainMode;trainMode=mode;switchView('train');
+    if(view!=='train')trainMode=previousMode;
+    return;
+  }
+  if(trainMode===mode){$('train-tab').focus();return;}
+  trainMode=mode;hideHoverPreview();renderTrainMode();
+  if(mode==='second')resumeSecondGuess();
+  else if(!lineRun)$('line-first-tiles').firstElementChild?.focus();
+});
+$('train-practice-line').addEventListener('click',()=>{if(current)openFullLine(current.key);});
+$('browser-practice-line').addEventListener('click',()=>{if(selectedBrowser)openFullLine(selectedBrowser);});
+for(const [action,color] of [['gray','0'],['clear','*']]){
+  $('line-first-'+action).addEventListener('click',()=>{
+    lineFirst=color.repeat(5);clearLineSelection();renderLineSetup();
+  });
+  $('line-second-'+action).addEventListener('click',()=>{clearLineSelection();lineSecond.fill(color);renderLineSetup();});
+}
+function markLineGuess(row,correct,automatic){
+  const label=automatic?'Second guess played automatically':correct?'Accepted guess':'Missed the optimal guess';
+  const mark=node('span',automatic?'':correct?'✓':'✕','practice-guess-mark '+(automatic?'hint-used':correct?'correct':'wrong'));
+  mark.setAttribute('role','img');mark.setAttribute('aria-label',label);mark.title=label;row.append(mark);
+}
+function addKeyboardColors(colors,word,pattern){
+  [...word].forEach((letter,index)=>{
+    if(pattern[index]>(colors.get(letter)??''))colors.set(letter,pattern[index]);
+  });
+}
+function paintGuessKeyboard(keys,colors,disabled){
+  for(const [letter,key] of keys){
+    if(letter.length===1)key.dataset.color=colors.get(letter)??'';
+    key.disabled=disabled;
+  }
+}
+function renderLineGuess(){
+  const {first,moves,stage}=lineRun;
+  const colors=new Map(),history=$('line-history');
+  history.replaceChildren(guessRow(deck.starter,first));
+  addKeyboardColors(colors,deck.starter,first);
+  for(const {guess,pattern,correct,automatic} of moves){
+    const row=guessRow(guess,pattern);
+    if(pattern==='*****')for(const tile of row.firstElementChild.children)tile.dataset.filled='';
+    markLineGuess(row,correct,automatic);
+    history.append(row);
+    if(correct)addKeyboardColors(colors,guess,pattern);
+  }
+  const draft=$('line-guess').value;
+  const rows=Math.max(6,moves.length+1+(stage!==4?1:0));
+  for(let index=moves.length+1;index<rows;index++){
+    const active=stage!==4&&index===moves.length+1;
+    const row=guessRow(active?draft.padEnd(5,' '):'     ','*****');
+    row.setAttribute('aria-hidden','true');
+    if(active)[...row.firstElementChild.children].forEach((tile,i)=>{if(i<draft.length)tile.dataset.filled='';});
+    history.append(row);
+  }
+  paintGuessKeyboard(lineKeys,colors,stage===4);
+}
+function prepareLineGuess(label){
+  $('line-guess-label').textContent=label;$('line-guess').value='';$('line-form').hidden=false;
+  $('line-result').textContent='';$('line-answer-area').hidden=true;
+  $('line-next').hidden=true;$('line-grade-buttons').hidden=true;
+  renderLineGuess();$('line-guess').focus();
+}
+function startLine(groups,previousKey=null){
+  const reviews=scheduler.lineReviews;
+  if(!reviews)return;
+  const keys=groups?.[0]??null;
+  const selected=reviews.choose(previousKey,undefined,{keys,allowNew:keys!==null});
+  if(!selected)return;
+  const {key,kind}=selected,[first,second]=key.split('/'),branch=deck.thirdGuessBranches[first][second];
+  if(kind==='new'){reviews.introduce(key);save();}
+  hideHoverPreview();
+  const answer=branch.answers[Math.floor(Math.random()*branch.answers.length)];
+  lineRun={groups,key,kind,first,branch,answer,stage:2,
+    moves:[],candidates:cards[first].answers,answerListGuess:deck.starter,expected:branch.guess,canonical:true};
+  $('line-setup').hidden=true;$('line-session').hidden=false;
+  const phase=reviews.state(key).phase;
+  $('line-progress').textContent=kind==='new'?'New line':kind==='due'?(phase==='review'?'Scheduled line review':'Learning line review'):
+    phase==='review'?'Learned line practice':'Learning line practice';
+  $('line-progress').hidden=false;$('line-second-result').textContent='';
+  showLinePoolProgress(groups);
+  if($('line-auto-second').checked)submitLineGuess(cards[first].guess,true);
+  else prepareLineGuess('Second guess');
+}
+function commitLineRating(rating){
+  if(!lineRun?.pendingRating)return;
+  scheduler.lineReviews.grade(lineRun.key,rating,{ahead:lineRun.kind==='ahead'});
+  lineRun.pendingRating=false;save();
+  showLinePoolProgress(lineRun.groups);
+}
+function nextLine(){
+  if(!lineRun)return;
+  commitLineRating('good');
+  const {groups,key}=lineRun;
+  // Each selected starter coloring gets a turn, regardless of its number of lines.
+  startLine(groups?.length>1?[...groups.slice(1),groups[0]]:groups,key);
+}
+function finishLine(correct,answers){
+  const reviews=scheduler.lineReviews,{key,kind}=lineRun;
+  const ahead=kind==='ahead';
+  lineRun.stage=4;lineRun.pendingRating=true;
+  $('line-form').hidden=true;$('line-answer-area').hidden=!answers;
+  if(answers){
+    $('line-answer-title').textContent='All possible answers after '+lineRun.answerListGuess;
+    renderAnswers($('line-answers'),answers);
+  }
+  renderLineGuess();
+  if(correct&&!reviews.practiceOnly(key,ahead)){
+    const grades=$('line-grade-buttons');grades.hidden=false;
+    buttons(grades,['hard','good','easy'].map(rating=>[
+      rating[0].toUpperCase()+rating.slice(1)+' · '+duration(reviews.grade(key,rating,{ahead,commit:false}).delay),
+      ()=>{commitLineRating(rating);nextLine();},rating==='good'?'primary':''
+    ]));
+    grades.querySelector('button.primary')?.focus({preventScroll:true});
+  }else{
+    commitLineRating(correct?'good':'again');
+    $('line-next').hidden=false;$('line-next').focus({preventScroll:true});
+  }
+}
+$('line-start').addEventListener('click',()=>{
+  const groups=includedLineGroups();
+  if(groups.length){startLine(groups);return;}
+  const second=selectedLineColoring();
+  const chosen=second===null?null:new Set([second]);
+  startLine(lineFirst==='*****'?null:[lineReviewKeys(lineFirst,chosen)]);
+});
+$('line-next').addEventListener('click',nextLine);
+$('line-back').addEventListener('click',()=>{
+  commitLineRating('good');hideHoverPreview();lineRun=null;renderLineSetup();renderLineRecommendations();$('line-start').focus();
+});
+$('line-history').addEventListener('click',()=>{if(lineRun?.stage<4)$('line-guess').focus();});
+$('line-guess').addEventListener('input',e=>{e.target.value=normalize(e.target.value);renderLineGuess();});
+$('line-form').addEventListener('submit',e=>{
+  e.preventDefault();
+  submitLineGuess($('line-guess').value);
+});
+function submitLineGuess(guess,automatic=false){
+  if(!lineRun||lineRun.stage===4)return;
+  const {first,branch,answer,stage,moves,candidates,expected,canonical}=lineRun,result=$('line-result');
+  if(!automatic&&!isValidWord(guess)){
+    const input=$('line-guess');
+    result.className='hint';result.textContent='Invalid word';
+    input.focus();input.setSelectionRange(guess.length,guess.length);return;
+  }
+  const second=stage===2;
+  const recommendation=second?cards[first].guess:expected;
+  const correct=second?matchesRecommendation(guess,recommendation,cards[first].answers,1)
+    :canonical?matchesRecommendation(guess,recommendation,candidates,moves.length+1)
+    :equallyGoodGuess(guess,recommendation,candidates,deck.solver,allowedWords);
+  const solved=correct&&guess===answer;
+  const shownGuess=second&&correct&&!solved?recommendation:guess;
+  const pattern=correct?(second&&!solved?branch.pattern:coloring(guess,answer)):'*****';
+  moves.push({guess:shownGuess,pattern,correct,automatic});
+  if(!correct||solved){
+    result.className=correct?'correct':'wrong';
+    result.textContent=solved?'Solved in '+(moves.length+1)+' guesses.':'Recommended guess: '+recommendation;
+    if(correct&&guess!==recommendation)result.textContent+=' · Just as good as optimal: '+recommendation;
+    finishLine(correct,candidates);
+    return;
+  }
+  lineRun.stage=3;
+  lineRun.answerListGuess=shownGuess;
+  if(second)lineRun.candidates=branch.answers;
+  else{
+    lineRun.candidates=candidates.filter(word=>coloring(guess,word)===pattern);
+    lineRun.canonical=canonical&&guess===recommendation;
+    lineRun.expected=lineRun.canonical?deck.lines[answer][moves.length+1]?.guess:null;
+    lineRun.expected??=nextOptimalGuess(lineRun.candidates,deck.solver,allowedWords);
+  }
+  prepareLineGuess(second?'Third guess':'Next guess');
+  result.className='correct';
+  result.textContent=guess===recommendation?'':'Just as good as optimal: '+recommendation;
+}
 
 function status(k){if(k==='22222')return 'Solved';const s=scheduler.state(k);return !s.first_seen?'Unseen':s.phase==='review'?'Learned':'Seen';}
 
@@ -383,13 +800,13 @@ function renderBrowser(){
   setPicker.replaceChildren();option(setPicker,'all','All sets');
   for(let i=1;i<=scheduler.currentNumber;i++)option(setPicker,String(i),'Set '+i);
   option(setPicker,'unassigned','Unassigned');setPicker.value=[...setPicker.options].some(o=>o.value===old)?old:'all';
-  board($('filter-tiles'),filter.join(''),null,i=>{const cycle=['*','0','1','2'];filter[i]=cycle[(cycle.indexOf(filter[i])+1)%4];renderBrowser();});
+  renderColorFilter($('filter-tiles'),deck.starter,filter,renderBrowser);
   const q=$('search').value.trim().toUpperCase(), f=$('status-filter').value, group=setPicker.value, sort=$('sort').value;
   let rows=Object.values(entries).filter(c=>{
     const st=status(c.pattern), n=assignments[c.pattern];
     return (!q||c.pattern.includes(q)||c.guess.toUpperCase().includes(q)||
        c.answers.some(w=>w.includes(q))||scheduler.state(c.pattern).note.toUpperCase().includes(q))&&
-       filter.every((v,i)=>v==='*'||c.pattern[i]===v)&&
+       matchesColorFilter(c.pattern,filter)&&
        (f==='all'||f==='seen'&&['Seen','Learned'].includes(st)||f==='learned'&&st==='Learned'||f==='learning'&&st==='Seen'||f==='unseen'&&st==='Unseen')&&
        (group==='all'||group==='unassigned'&&!n||String(n)===group);
   });
@@ -400,7 +817,7 @@ function renderBrowser(){
   for(const c of rows){
     const tr=node('tr');tr.tabIndex=0;tr.classList.toggle('selected',c.pattern===selectedBrowser);tr.dataset.pattern=c.pattern;
     const td=node('td'),b=node('div',undefined,'board small');board(b,c.pattern);td.append(b);tr.append(td);
-    for(const t of [c.guess,c.count,formatFrequency(c.count),status(c.pattern),assignments[c.pattern]??'—'])tr.append(node('td',String(t)));
+    for(const t of [c.guess,c.count,formatFrequency(c.count),status(c.pattern),assignments[c.pattern]??'—',lineProgress(c.pattern)])tr.append(node('td',String(t)));
     const choose=()=>{selectedBrowser=c.pattern;for(const r of tbody.rows)r.classList.toggle('selected',r.dataset.pattern===selectedBrowser);renderBrowserDetail();};
     tr.addEventListener('click',choose);tr.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});tbody.append(tr);
   }
@@ -414,6 +831,8 @@ function renderBrowserDetail(){
   $('browser-hint').textContent=scheduler.state(c.pattern).note||'';
   renderAnswers($('browser-answers'),c.answers);
   $('change-set').disabled=!set||scheduler.sets.length<2;
+  $('browser-practice-line').disabled=!canPracticeLine(c.pattern);
+  showLineProgress(c.pattern,'browser-line-stats','browser-line-meter');
 }
 for(const name of ['search','set-filter','status-filter','sort'])$(name).addEventListener(name==='search'?'input':'change',renderBrowser);
 $('gray-filter').addEventListener('click',()=>{filter=Array(5).fill('0');renderBrowser();});$('clear-filter').addEventListener('click',()=>{filter=Array(5).fill('*');renderBrowser();});
@@ -588,7 +1007,7 @@ function renderPracticeBoard(){
     const pattern=line[index]?.pattern??'*****';
     const row=guessRow(word??(active?draftWithHint:'     '),pattern);
     if(word){
-      [...word].forEach((letter,i)=>{if(pattern[i]>(colors.get(letter)??''))colors.set(letter,pattern[i]);});
+      addKeyboardColors(colors,word,pattern);
     }else{
       row.setAttribute('aria-hidden','true');
       if(active){
@@ -610,10 +1029,7 @@ function renderPracticeBoard(){
     if(word&&pattern!=='22222'&&remainingByGuess)row.append(remainingIndicator(remainingByGuess[index]));
     history.append(row);
   }
-  for(const [letter,key] of practiceKeys){
-    if(letter.length===1)key.dataset.color=colors.get(letter)??'';
-    key.disabled=practiceRound.finished!==null;
-  }
+  paintGuessKeyboard(practiceKeys,colors,practiceRound.finished!==null);
 }
 function renderPracticeRound(){
   hideHoverPreview();
@@ -672,8 +1088,9 @@ function editPracticeGuess(key){
   editGuess('practice-guess','practice-form',key,renderPracticeBoard);
 }
 function activeGuessEntry(){
-  if(view==='train'&&current&&!feedback&&!$('guess-form').hidden){
-    return {inputId:'guess',formId:'guess-form',render:renderTrainGuess};
+  if(view==='train'){
+    if(trainMode==='line'&&lineRun&&lineRun.stage<4)return {inputId:'line-guess',formId:'line-form',render:renderLineGuess};
+    if(trainMode==='second'&&current&&!feedback&&!$('guess-form').hidden)return {inputId:'guess',formId:'guess-form',render:renderTrainGuess};
   }
   if(view==='practice'&&practiceRound&&practiceRound.finished===null){
     return {inputId:'practice-guess',formId:'practice-form',render:renderPracticeBoard};
@@ -716,6 +1133,9 @@ function buildGuessKeyboard(element,onKey){
   return keys;
 }
 const practiceKeys=buildGuessKeyboard($('practice-keyboard'),editPracticeGuess);
+const lineKeys=buildGuessKeyboard($('line-keyboard'),key=>{
+  if(lineRun?.stage<4)editGuess('line-guess','line-form',key,renderLineGuess);
+});
 $('practice-form').addEventListener('submit',e=>{
   e.preventDefault();
   if(!practiceRound||$('practice-form').hidden)return;
@@ -831,7 +1251,7 @@ function importProgress(text){
     const backup=decode(text);
     if((backup?.solver??'olsen')!==deck.solver)throw Error('Select the solver used to create this backup.');
     const candidate=new Scheduler(deck,backup);if(!confirm('Replace current progress with this backup ('+candidate.seen.length+' introduced cards)? Export the current progress first if needed.'))return;
-    scheduler=candidate;resetPractice();save(true);current=null;previous=null;feedback=null;selectedBrowser=null;updateStats();renderSettings();$('transfer-feedback').textContent='Imported '+candidate.seen.length+' introduced cards successfully. Continue in Train.';
+    scheduler=candidate;resetPractice();lineRun=null;save(true);current=null;previous=null;feedback=null;selectedBrowser=null;updateStats();renderSettings();$('transfer-feedback').textContent='Imported '+candidate.seen.length+' introduced cards successfully. Continue in Train.';
   }catch(err){$('transfer-feedback').textContent='Import failed: '+err.message;}
 }
 $('import-progress').addEventListener('click',()=>importProgress($('transfer').value));
@@ -843,24 +1263,54 @@ function updateNavigation(){
     button.setAttribute('aria-current',String(active));
   }
 }
+function resumeSecondGuess(){
+  if(!current){if(!scheduler.seen.length&&scheduler.canIntroduce)readyToStart();else nextCard();}
+  else if(!feedback&&scheduler.data.practice_scope==='custom'&&!scheduler.practiceKeys.includes(current.key))nextCard();
+  updateStats();if(current&&!feedback)$('guess').focus();
+}
 function switchView(target){
   if(!scheduler||target===view)return;
   if(view==='speed'&&run&&!run.failed&&!run.completed){if(!confirm('Abandon this speedrun?'))return;stopTimer();run=null;}
   if(view==='practice')stopPracticeTimer();
-  hideHoverPreview();
-  view=target;$('train-controls').hidden=target!=='train';updateNavigation();
+  setTrainModes(false);hideHoverPreview();
+  view=target;updateNavigation();
   for(const section of document.querySelectorAll('.view'))section.hidden=section.id!==target;
   if(target==='train'){
-    if(!current){if(!scheduler.seen.length&&scheduler.canIntroduce)readyToStart();else nextCard();}
-    else if(!feedback&&scheduler.data.practice_scope==='custom'&&!scheduler.practiceKeys.includes(current.key))nextCard();
-    updateStats();if(current&&!feedback)$('guess').focus();
+    renderTrainMode();if(trainMode==='second')resumeSecondGuess();
   }
   else if(target==='browse')renderBrowser();
   else if(target==='practice')renderPractice();
   else if(target==='speed')renderSpeed();
   else if(target==='settings')renderSettings();
 }
-for(const b of document.querySelectorAll('nav button[data-view]'))b.addEventListener('click',()=>switchView(b.dataset.view));
+function setTrainModes(open,focus=true){
+  $('train-mode-menu').hidden=!open;
+  $('train-tab').setAttribute('aria-expanded',String(open));
+  if(open&&focus)$('train-mode-'+trainMode).focus();
+}
+for(const button of document.querySelectorAll('nav button[data-view]'))button.addEventListener('click',event=>{
+  const train=button.dataset.view==='train';
+  const toggle=train&&event.target.closest?.('[data-train-arrow]');
+  const open=toggle&&$('train-mode-menu').hidden;
+  switchView(button.dataset.view);
+  if(toggle&&view==='train')setTrainModes(open);
+});
+$('train-nav-item').addEventListener('pointerenter',event=>{
+  if(event.pointerType!=='touch'&&scheduler)setTrainModes(true,false);
+});
+$('train-nav-item').addEventListener('pointerleave',()=>{
+  if(!$('train-mode-menu').contains(document.activeElement))setTrainModes(false);
+});
+$('train-tab').addEventListener('keydown',event=>{
+  if(event.key!=='ArrowDown')return;
+  event.preventDefault();setTrainModes(true);
+});
+document.addEventListener('click',event=>{
+  if(!$('train-mode-menu').hidden&&!$('train-nav-item').contains(event.target))setTrainModes(false);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!$('train-mode-menu').hidden){setTrainModes(false);$('train-tab').focus();}
+});
 const savedStarter=getLocal(BASE+':starter'),savedSolver=getLocal(BASE+':solver');
 selectDeck(STARTERS.includes(savedStarter)?savedStarter:'SALET',Object.hasOwn(SOLVERS,savedSolver)?savedSolver:'wordybot');
 initDictionary();
