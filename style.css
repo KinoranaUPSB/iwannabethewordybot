@@ -179,7 +179,7 @@ tbody tr:hover{background:#2c2c2e}
 #remaining-words{display:flex;flex-wrap:wrap;gap:4px 10px;max-width:250px;margin:0;padding:0;list-style:none;font:13px 'Courier New',monospace}
 .entry-tiles .tile[data-color="*"],#practice-history .tile[data-color="*"]{border-color:#3a3a3c}
 .entry-tiles .tile[data-filled],#practice-history .tile[data-filled]{border-color:#565758;color:var(--fg)}
-#practice-history .tile[data-hint]{color:#85858a}
+#practice-history .tile[data-hint],#line-history .tile[data-hint]{color:#85858a}
 #practice-result:empty{margin:0}
 .guess-keyboard{max-width:442px;margin:0 auto 12px}
 #train .board.large,#run-board{margin-bottom:6px}

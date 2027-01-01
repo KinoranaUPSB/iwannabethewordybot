@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#121213"><title>I Wanna Be The Wordy Bot</title>
-<link rel="stylesheet" href="style.css?v=custom-build-progress">
-<script defer src="core.js?v=answer-lines"></script><script defer src="loader.js?v=custom-starter"></script><script defer src="app.js?v=custom-build-progress"></script>
+<link rel="stylesheet" href="style.css?v=line-reveal">
+<script defer src="core.js?v=answer-lines"></script><script defer src="loader.js?v=custom-starter"></script><script defer src="app.js?v=line-word-counts"></script>
 </head>
 <body>
 <header class="top">
@@ -77,6 +77,11 @@
         </form>
         <p id="line-second-result" role="status"></p><p id="line-result" role="status"></p>
         <div id="line-keyboard" class="guess-keyboard" aria-label="Full line keyboard"></div>
+        <p id="line-hint-status" class="sr-only" role="status"></p>
+        <div id="line-guess-actions" class="buttons center" hidden>
+          <button id="line-reveal-next" type="button">Reveal next optimal guess</button>
+          <button id="line-show-words" type="button" aria-controls="line-answer-area" aria-expanded="false">Show all possible words</button>
+        </div>
         <div id="line-answer-area" hidden><h3 id="line-answer-title"></h3><div id="line-answers" class="word-list"></div></div>
         <div id="line-grade-buttons" class="buttons center" hidden></div>
         <div class="buttons center"><button id="line-next" class="primary" type="button" hidden>Next line</button></div>

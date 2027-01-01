@@ -839,9 +839,10 @@ for(const [action,color] of [['gray','0'],['clear','*']]){
     includedStarters.clear();lineThird.fill(color);renderLineSetup();
   });
 }
-function markLineGuess(row,correct,automatic){
-  const label=automatic?'Second guess played automatically':correct?'Accepted guess':'Missed the optimal guess';
-  const mark=node('span',automatic?'':correct?'✓':'✕','practice-guess-mark '+(automatic?'hint-used':correct?'correct':'wrong'));
+function markLineGuess(row,correct,automatic,hinted){
+  const assisted=automatic||hinted;
+  const label=automatic?'Second guess played automatically':hinted?'Hint used':correct?'Accepted guess':'Missed the optimal guess';
+  const mark=node('span',assisted?'':correct?'✓':'✕','practice-guess-mark '+(assisted?'hint-used':correct?'correct':'wrong'));
   mark.setAttribute('role','img');mark.setAttribute('aria-label',label);mark.title=label;row.append(mark);
 }
 function addKeyboardColors(colors,word,pattern){
@@ -855,33 +856,50 @@ function paintGuessKeyboard(keys,colors,disabled){
     key.disabled=disabled;
   }
 }
+function nextLineGuess(){
+  if(!lineRun||lineRun.stage===4)return null;
+  return lineRun.stage===2?cards[lineRun.first].guess:lineRun.expected;
+}
 function renderLineGuess(){
-  const {first,moves,stage}=lineRun;
+  const {first,moves,stage,hint}=lineRun;
   const colors=new Map(),history=$('line-history');
-  history.replaceChildren(guessRow(deck.starter,first));
-  addKeyboardColors(colors,deck.starter,first);
-  for(const {guess,pattern,correct,automatic} of moves){
+  const opener={guess:deck.starter,pattern:first};
+  const remaining=stage===4?remainingWordsByGuess(moves,[...cards[first].answers]):null;
+  const openerRow=guessRow(opener.guess,opener.pattern);
+  if(remaining)openerRow.append(remainingIndicator(cards[first].answers));
+  history.replaceChildren(openerRow);
+  addKeyboardColors(colors,opener.guess,opener.pattern);
+  for(const [index,{guess,pattern,correct,automatic,hinted}] of moves.entries()){
     const row=guessRow(guess,pattern);
     if(pattern==='*****')for(const tile of row.firstElementChild.children)tile.dataset.filled='';
-    markLineGuess(row,correct,automatic);
+    markLineGuess(row,correct,automatic,hinted);
+    if(remaining&&correct&&pattern!=='22222')row.append(remainingIndicator(remaining[index]));
     history.append(row);
     if(correct)addKeyboardColors(colors,guess,pattern);
   }
   const draft=$('line-guess').value;
+  const draftWithHint=(draft+(hint??'').slice(draft.length)).padEnd(5,' ');
   const rows=Math.max(6,moves.length+1+(stage!==4?1:0));
   for(let index=moves.length+1;index<rows;index++){
     const active=stage!==4&&index===moves.length+1;
-    const row=guessRow(active?draft.padEnd(5,' '):'     ','*****');
+    const row=guessRow(active?draftWithHint:'     ','*****');
     row.setAttribute('aria-hidden','true');
-    if(active)[...row.firstElementChild.children].forEach((tile,i)=>{if(i<draft.length)tile.dataset.filled='';});
+    if(active)[...row.firstElementChild.children].forEach((tile,i)=>{
+      if(i<draft.length)tile.dataset.filled='';
+      else if(hint)tile.dataset.hint='';
+    });
     history.append(row);
   }
   $('line-keyboard').hidden=stage===4;
+  $('line-guess-actions').hidden=stage===4;
+  $('line-reveal-next').disabled=!nextLineGuess();
   paintGuessKeyboard(lineKeys,colors,stage===4);
 }
 function prepareLineGuess(label){
+  lineRun.hint=null;$('line-hint-status').textContent='';
   $('line-guess-label').textContent=label;$('line-guess').value='';$('line-form').hidden=false;
   $('line-result').textContent='';$('line-answer-area').hidden=true;
+  $('line-show-words').setAttribute('aria-expanded','false');
   $('line-next').hidden=true;$('line-grade-buttons').hidden=true;
   renderLineGuess();$('line-guess').focus();
 }
@@ -932,10 +950,7 @@ function finishLine(correct,answers){
   const ahead=kind==='ahead';
   lineRun.stage=4;lineRun.pendingRating=!testMode&&!seenOnly;
   $('line-form').hidden=true;$('line-answer-area').hidden=!answers;
-  if(answers){
-    $('line-answer-title').textContent='All possible answers after '+lineRun.answerListGuess;
-    renderAnswers($('line-answers'),answers);
-  }
+  if(answers)showLineAnswers(answers);
   renderLineGuess();
   if(lineRun.pendingRating&&correct&&!reviews.practiceOnly(key,ahead)){
     const grades=$('line-grade-buttons');grades.hidden=false;
@@ -949,8 +964,27 @@ function finishLine(correct,answers){
     $('line-next').hidden=false;$('line-next').focus({preventScroll:true});
   }
 }
+function showLineAnswers(answers){
+  $('line-answer-title').textContent='All possible answers after '+lineRun.answerListGuess;
+  renderAnswers($('line-answers'),answers);
+}
 $('line-start').addEventListener('click',()=>startLine(selectedLineGroups()));
 $('line-next').addEventListener('click',nextLine);
+$('line-reveal-next').addEventListener('click',()=>{
+  const hint=nextLineGuess();if(!hint)return;
+  lineRun.hint=hint;
+  $('line-hint-status').textContent='Next optimal guess '+hint;
+  renderLineGuess();$('line-guess').focus();
+});
+$('line-show-words').addEventListener('click',()=>{
+  if(!lineRun||lineRun.stage===4)return;
+  const area=$('line-answer-area');
+  const show=area.hidden;
+  area.hidden=!show;
+  $('line-show-words').setAttribute('aria-expanded',String(show));
+  if(show)showLineAnswers(lineRun.candidates);
+  else hideHoverPreview();
+});
 $('line-back').addEventListener('click',()=>{
   commitLineRating('good');hideHoverPreview();lineRun=null;renderLineSetup();renderLineRecommendations();$('line-start').focus();
 });
@@ -962,19 +996,20 @@ $('line-form').addEventListener('submit',e=>{
 });
 function submitLineGuess(guess,automatic=false){
   if(!lineRun||lineRun.stage===4)return;
-  const {first,answer,stage,moves,candidates,expected,canonical}=lineRun,result=$('line-result');
+  const {answer,stage,moves,candidates,canonical,hint}=lineRun,result=$('line-result');
   if(!automatic&&!isValidWord(guess)){
     const input=$('line-guess');
     result.className='hint';result.textContent='Invalid word';
     input.focus();input.setSelectionRange(guess.length,guess.length);return;
   }
   const second=stage===2;
-  const recommendation=second?cards[first].guess:expected;
+  const recommendation=nextLineGuess();
   const correct=canonical?matchesRecommendation(guess,recommendation,candidates,moves.length+1)
     :equallyGoodGuess(guess,recommendation,candidates,deck.solver,allowedWords);
   const solved=correct&&guess===answer;
   const pattern=correct?coloring(guess,answer):'*****';
-  moves.push({guess,pattern,correct,automatic});
+  moves.push({guess,pattern,correct,automatic,hinted:Boolean(hint)});
+  $('line-hint-status').textContent='';
   if(!correct||solved){
     result.className=correct?'correct':'wrong';
     result.textContent=solved?'Solved in '+(moves.length+1)+' guesses.':'Recommended guess: '+recommendation;
@@ -1222,8 +1257,8 @@ function tickPracticeTimer(){
   $('practice-timer').textContent=practiceTime(((finished??performance.now())-started)/1000);
   practiceTimer=finished===null?requestAnimationFrame(tickPracticeTimer):null;
 }
-function practiceRemainingByGuess(line){
-  let remaining=[...practiceRound.pool].sort();
+function remainingWordsByGuess(line,pool){
+  let remaining=[...pool].sort();
   return line.map(({guess,pattern})=>{
     remaining=remaining.filter(word=>coloring(guess,word)===pattern);
     return remaining;
@@ -1239,7 +1274,7 @@ function renderPracticeBoard(){
   const history=$('practice-history'),{answer,guesses,recommended,finished,hint,hintedGuesses}=practiceRound;
   const openerMatched=guesses[0]===deck.starter;
   const line=guesses.map(guess=>({guess,pattern:coloring(guess,answer)}));
-  const remainingByGuess=finished===null?null:practiceRemainingByGuess(line);
+  const remainingByGuess=finished===null?null:remainingWordsByGuess(line,practiceRound.pool);
   const draft=$('practice-guess').value;
   const draftWithHint=(draft+(hint??'').slice(draft.length)).padEnd(5,' ');
   history.replaceChildren();
@@ -1283,7 +1318,7 @@ function renderPracticeRound(){
   $('practice-history-heading').hidden=!done;
   $('practice-line').hidden=!done;
   if(done){
-    renderSolverLine($('practice-line-board'),answer,practiceRemainingByGuess(deck.lines[answer]));
+    renderSolverLine($('practice-line-board'),answer,remainingWordsByGuess(deck.lines[answer],practiceRound.pool));
     const raw=(finished-practiceRound.started)/1000;
     result.textContent=(won?'Solved in '+guesses.length+' '+(guesses.length===1?'guess.':'guesses.'):'The answer was '+answer+'.')+
       ' Adjusted time '+practiceTime(raw+adjustment)+' ('+signedSeconds(adjustment)+').';
