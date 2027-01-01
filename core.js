@@ -66,24 +66,43 @@
     initLineReviews(saved,legacy){
       this.lineReviews=null;
       if(!this.deck.thirdGuessBranches)return;
-      const cards={};
+      const cards={},branchKeys={};
       for(const [first,branches] of Object.entries(this.deck.thirdGuessBranches)){
         for(const branch of Object.values(branches)){
-          if(branch.guess)cards[first+'/'+branch.pattern]={count:branch.answers.length};
+          if(!branch.guess)continue;
+          const prefix=first+'/'+branch.pattern;
+          branchKeys[prefix]=branch.answers.map(answer=>prefix+'/'+answer);
+          for(const key of branchKeys[prefix])cards[key]={count:1};
         }
       }
       const size=Object.keys(cards).length;
       if(!size)return;
-      // Line cards use the same scheduler and share one unlocked pool.
-      const signature=this.deck.signature+':lines';
-      const previousSignature=this.deck.previousSignature?this.deck.previousSignature+':lines':undefined;
+      const signature=this.deck.signature+':answer-lines';
+      const previousSignature=this.deck.previousSignature?this.deck.previousSignature+':answer-lines':undefined;
+      if(saved&&(saved.deck===this.deck.signature+':lines'||
+        this.deck.previousSignature&&saved.deck===this.deck.previousSignature+':lines')){
+        const migrated={};
+        const order=[...new Set([...(Array.isArray(saved.introduction_order)?saved.introduction_order:[]),...Object.keys(saved.cards??{})])];
+        for(const prefix of order){
+          const keys=branchKeys[prefix],state=saved.cards?.[prefix];
+          if(!keys||!state)continue;
+          for(const key of keys)migrated[key]=keys.length===1?state:{...defaultReview(),first_seen:state.first_seen,due:state.due};
+        }
+        saved={...saved,deck:signature,cards:migrated,introduction_order:Object.keys(migrated),
+          set_size:size,set_sizes:[size],unlocked_total:size};
+      }
       const reviews=new Scheduler({cards,signature,previousSignature},saved,this.rng);
       reviews.data.set_size=size;reviews.data.set_sizes=[size];reviews.data.unlocked_total=size;
       reviews.scope('all');
       this.lineReviews=reviews;
       if(!saved&&Array.isArray(legacy)){
-        for(const key of new Set(legacy)){
-          if(typeof key==='string'&&Object.hasOwn(cards,key))reviews.grade(key,'easy');
+        for(const prefix of new Set(legacy)){
+          const keys=branchKeys[prefix];
+          if(!keys)continue;
+          for(const key of keys){
+            if(keys.length===1)reviews.grade(key,'easy');
+            else reviews.introduce(key);
+          }
         }
       }
     }
@@ -93,15 +112,16 @@
       return data;
     }
     state(k){return this.data.cards[k]||defaultReview();}
-    lineReviewState(first,branch){
-      if(branch.guess)return this.lineReviews?.state(first+'/'+branch.pattern);
+    lineReviewState(first,branch,answer){
+      if(branch.guess)return this.lineReviews?.state(first+'/'+branch.pattern+'/'+answer);
       const state=this.state(first);
       // The opener's feedback is visible before the second guess is reviewed.
       return state.attempts>0||state.phase!=='new'?state:undefined;
     }
-    lineLearned(first,second){
+    lineLearned(first,second,answer){
       const branch=this.deck.thirdGuessBranches?.[first]?.[second];
-      return Boolean(branch&&this.lineReviewState(first,branch)?.phase==='review');
+      return Boolean(branch&&(answer?[answer]:branch.answers).every(word=>
+        branch.answers.includes(word)&&this.lineReviewState(first,branch,word)?.phase==='review'));
     }
     lineProgress(first,now=timestamp()){
       const groups=this.deck.thirdGuessBranches??{},global=first===null;
@@ -110,13 +130,14 @@
       let seen=solved,learned=solved,due=0,total=solved;
       for(const starter of starters){
         for(const branch of Object.values(groups[starter]??{})){
-          const count=global?branch.answers.length:1;
-          total+=count;
-          const state=this.lineReviewState(starter,branch);
-          if(!state?.first_seen)continue;
-          seen+=count;
-          if(state.phase==='review')learned+=count;
-          if(branch.guess&&state.due<=now)due++;
+          for(const answer of branch.answers){
+            total++;
+            const state=this.lineReviewState(starter,branch,answer);
+            if(!state?.first_seen)continue;
+            seen++;
+            if(state.phase==='review')learned++;
+            if(branch.guess&&state.due<=now)due++;
+          }
         }
       }
       return {seen,learned,due,total};

@@ -1,7 +1,8 @@
 (function(root){
   'use strict';
   const STARTERS=['SALET','REAST','CRATE','TRACE','SLATE','CRANE'];
-  const SOLVERS={olsen:'Olsen',wordybot:'WordyBot'};
+  const SOLVERS={olsen:'Olsen',wordybot:'WordyBot',gev:'GEV'};
+  const startersForSolver=solver=>solver==='gev'?['SALET']:STARTERS;
   const filename=starter=>starter.toLowerCase()+'.tree.total.js';
   const treePath=(starter,solver)=>'data/'+solver+'/'+filename(starter);
   const word=value=>{
@@ -81,7 +82,7 @@
   }
   function nextOptimalGuess(answers,solver,allowed){
     if(answers.length<=2)return answers[0];
-    if(solver==='olsen')return totalTreeSearch(allowed).best(answers).guess;
+    if(solver!=='wordybot')return totalTreeSearch(allowed).best(answers).guess;
     let guess=answers[0],bestScore=-Infinity;
     const sorted=answers.slice().sort();
     for(const probe of new Set([...sorted,...[...allowed].sort()])){
@@ -175,6 +176,6 @@
     if(typeof tree.previousSignature==='string'&&/^[a-f0-9]{64}$/.test(tree.previousSignature))deck.previousSignature=tree.previousSignature;
     return deck;
   }
-  root.TrainerDeck={STARTERS,SOLVERS,filename,treePath,coloring,parseTree,buildDeck,referenceAnswers,signature,equallyGoodGuess,nextOptimalGuess};
+  root.TrainerDeck={STARTERS,SOLVERS,startersForSolver,filename,treePath,coloring,parseTree,buildDeck,referenceAnswers,signature,equallyGoodGuess,nextOptimalGuess};
   if(typeof module!=='undefined')module.exports=root.TrainerDeck;
 })(globalThis);

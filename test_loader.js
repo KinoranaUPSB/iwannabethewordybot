@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {Scheduler,encode,decode}=require('./core.js');
-const {STARTERS,coloring,parseTree,buildDeck,referenceAnswers,treePath,equallyGoodGuess}=require('./loader.js');
+const {STARTERS,startersForSolver,coloring,parseTree,buildDeck,referenceAnswers,treePath,equallyGoodGuess}=require('./loader.js');
 const ref=new Set(fs.readFileSync('wordle_answers.txt','utf8').toUpperCase().trim().split(/\s+/));
 const allowed=new Set(fs.readFileSync('wordle_allowed.txt','utf8').toUpperCase().trim().split(/\s+/));
 const removed=['GIPSY','GYPSY'];
@@ -81,7 +81,7 @@ function assertSolverLines(deck,tree){
     const starterSolved=d.solvedAnswer?1:0;
     assert.deepEqual(lines.lineProgress(null),{seen:starterSolved,learned:starterSolved,due:0,total:d.total});
     for(const card of shortLines){
-      const first=card.pattern,total=Object.keys(d.thirdGuessBranches[first]).length;
+      const first=card.pattern,total=card.count;
       assert.equal(lines.lineLearned(first,'22222'),false);
       assert.deepEqual(lines.lineProgress(first),{seen:0,learned:0,due:0,total});
       lines.introduce(first);
@@ -97,7 +97,8 @@ function assertSolverLines(deck,tree){
     const first=d.cards['00000'].pattern;
     const branch=Object.values(d.thirdGuessBranches[first]).find(branch=>branch.guess);
     assert.equal(lines.lineLearned(first,branch.pattern),false);
-    const lineKey=first+'/'+branch.pattern,reviews=lines.lineReviews,now=1800000000;
+    const answer=branch.answers[0],prefix=first+'/'+branch.pattern;
+    const lineKey=prefix+'/'+answer,reviews=lines.lineReviews,now=1800000000;
     assert.equal(reviews.choose(null,now,{allowNew:false}),null);
     assert.deepEqual(reviews.choose(null,now,{keys:[lineKey]}),{key:lineKey,kind:'new'});
     reviews.introduce(lineKey,now);
@@ -108,9 +109,26 @@ function assertSolverLines(deck,tree){
     assert.equal(reviews.choose(null,now,{allowNew:false}).kind,'ahead');
     assert.equal(reviews.choose(null,now+601,{allowNew:false}).kind,'due');
     reviews.grade(lineKey,'good',{now:now+601});
-    assert(new Scheduler(d,lines.export()).lineLearned(first,branch.pattern));
-    const old=lines.export();delete old.line_reviews;old.learned_lines=[lineKey];
-    assert(new Scheduler(d,old).lineLearned(first,branch.pattern));
+    assert(new Scheduler(d,lines.export()).lineLearned(first,branch.pattern,answer));
+    const singleAnswerBranch=Object.values(d.thirdGuessBranches[first]).find(item=>item.guess&&item.answers.length===1);
+    const singlePrefix=first+'/'+singleAnswerBranch.pattern;
+    const multi=Object.values(d.thirdGuessBranches[first]).find(item=>item.guess&&item.answers.length>1);
+    const multiPrefix=first+'/'+multi.pattern;
+    const old=lines.export();delete old.line_reviews;old.learned_lines=[singlePrefix,multiPrefix];
+    const migratedLegacy=new Scheduler(d,old);
+    assert(migratedLegacy.lineLearned(first,singleAnswerBranch.pattern));
+    assert(!migratedLegacy.lineLearned(first,multi.pattern));
+    const oldReview={...reviews.state(lineKey)};
+    old.line_reviews={...reviews.export(),deck:d.signature+':lines',
+      cards:{[singlePrefix]:oldReview,[multiPrefix]:oldReview},introduction_order:[singlePrefix,multiPrefix]};
+    const migrated=new Scheduler(d,old);
+    assert.deepEqual(migrated.lineReviews.state(singlePrefix+'/'+singleAnswerBranch.answers[0]),oldReview);
+    for(const word of multi.answers){
+      const state=migrated.lineReviews.state(multiPrefix+'/'+word);
+      assert.equal(state.first_seen,oldReview.first_seen);
+      assert.equal(state.phase,'new');
+    }
+    assert.deepEqual(new Scheduler(d,migrated.export()).export(),migrated.export());
     assert.equal(d.total,2313);
     assert.equal(d.solvedAnswer,ref.has(starter)?starter:null);
     assert.equal(Object.values(d.cards).reduce((n,c)=>n+c.count,0),2313-(d.solvedAnswer?1:0));
@@ -130,7 +148,26 @@ function assertSolverLines(deck,tree){
   }
   await assert.rejects(buildDeck(fixture('SALET',[...ref]),'REAST',ref),/not for/);
   await assert.rejects(buildDeck(fixture('SLATE',['SLATE','CRATE']),'SLATE',ref),/must contain the .* answers/);
-  console.log('PASS loader: all 12 shipped decks and every solver line, identical answer groups per starter, distinct solver recommendations, and invalid tree rejection.');
+  assert.deepEqual(startersForSolver('gev'),['SALET']);
+  for(const solver of ['olsen','wordybot'])assert.deepEqual(startersForSolver(solver),STARTERS);
+  const gevTree=parseTree(fs.readFileSync(treePath('SALET','gev'),'utf8'));
+  const gev=await buildDeck(gevTree,'SALET',ref);
+  assertSolverLines(gev,gevTree);
+  const verifyEv=node=>{
+    let answers=0,guesses=0;
+    for(const [pattern,child] of Object.entries(node.map)){
+      const result=typeof child==='string'?{answers:1,guesses:pattern==='22222'?0:1}:verifyEv(child);
+      answers+=result.answers;
+      guesses+=result.answers+result.guesses;
+    }
+    assert(Number.isFinite(node.ev)&&Math.abs(node.ev-guesses/answers)<1e-8);
+    return {answers,guesses};
+  };
+  assert.equal(verifyEv(gevTree).answers,ref.size);
+  assert(Object.values(gev.lines).every(line=>line.every(step=>allowed.has(step.guess))));
+  assert.notEqual(gev.signature,decks.SALET.deck.signature);
+  assert.throws(()=>new Scheduler(gev,decks.SALET.export()),/does not match/);
+  console.log('PASS loader: all 13 shipped decks and solver lines, GEV EV fields, and invalid tree rejection.');
   if(process.argv[2]){
     const source=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
     const original=await buildDeck(parseTree('export default '+JSON.stringify(raw(source.tree))+';'),'SLATE',ref);

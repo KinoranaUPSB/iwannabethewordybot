@@ -18,30 +18,34 @@ main{width:100%}
 .attribution{margin:14px auto 0;text-align:center;color:var(--gray);font-size:10px;line-height:1.45}
 .attribution a{color:inherit}
 #train-controls,#main-nav,#train{max-width:634px;margin-left:auto;margin-right:auto}
-#line-active .word-list,#browser-detail .buttons{margin-bottom:12px}
-#browser-detail .buttons,#line-setup .buttons{margin-top:12px}
-#line-setup{min-height:0}
-.line-auto-second{display:inline-flex;align-items:center;margin-top:8px;cursor:pointer}
+#line-active .word-list{margin-bottom:12px}
+#line-setup .buttons{margin-top:12px}
+#line-setup{min-height:0;--line-tile-gap:6px}
+.line-practice-options{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 16px;margin-top:8px}
+.line-practice-options label{display:inline-flex;align-items:center;cursor:pointer}
 .line-session-actions{margin-bottom:12px}
 #line-setup .board.large .tile{width:clamp(34px,10vw,46px);height:clamp(34px,10vw,46px);font-size:23px}
-#line-setup .board.large{gap:6px;margin:0}
-.line-color-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center;margin:0 auto 10px}
+#line-setup .line-color-row .board.large{gap:var(--line-tile-gap);margin:0}
+.line-color-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:var(--line-tile-gap);align-items:center;margin:0 auto}
+.line-color-row+.line-color-row{margin-block-start:var(--line-tile-gap)}
+.line-color-row+.sub{margin-top:12px}
 .line-color-row>button:first-child{justify-self:end}
 .line-color-row>button:last-child{justify-self:start}
 .line-color-row .text-button{font-size:11px;min-height:26px;padding:4px 2px;white-space:nowrap}
 .line-color-row .text-button:disabled{background:transparent}
-.line-recommendations{text-align:left;margin-top:18px}
+.line-recommendations{--line-checkbox-size:14px;--line-checkbox-margin:10px;text-align:left;margin-top:18px}
 .line-recommendation-options{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .line-recommendation-rows{display:grid;gap:4px;max-height:235px;overflow:auto;padding:2px}
 .line-recommendation-row{justify-content:space-between;gap:5px 12px;text-align:left;flex-wrap:wrap;font-weight:400}
-.line-recommendation-parent{display:flex;align-items:center;gap:6px}
+.line-recommendation-parent{display:flex;align-items:center}
+.line-recommendation-parent>input[type="checkbox"]{inline-size:var(--line-checkbox-size);flex:none;padding:0;margin:0 var(--line-checkbox-margin)}
 .line-recommendation-parent>button{flex:1;min-width:0}
 #line-selected-count{font-size:13px;font-weight:400}
-.line-recommendation-children{display:grid;grid-template-rows:0fr;transition:grid-template-rows .2s ease}
+.line-recommendation-children{display:grid;min-width:0;margin-inline-start:calc(var(--line-checkbox-size) + 2 * var(--line-checkbox-margin));border-inline-start:1px solid #56565a;grid-template-rows:0fr;transition:grid-template-rows .2s ease}
 .line-recommendation-children.expanded{grid-template-rows:1fr}
 .line-recommendation-children>div{min-height:0;overflow:hidden}
-.line-recommendation-child{display:flex;align-items:center;justify-content:flex-start;margin-inline-start:18px;padding:5px 8px;cursor:pointer}
-.line-recommendation-child:hover,.line-recommendation-child:focus-within{background:#343437}
+.line-recommendation-parent>label{display:flex;align-items:center;flex:1;min-width:0;padding:5px 8px;cursor:pointer}
+.line-recommendation-parent>label:hover{background:#343437}
 @media(prefers-reduced-motion:reduce){.line-recommendation-children{transition:none}}
 .line-recommendation-guess{margin-inline-end:auto}
 .line-recommendation-row .board.small{gap:3px}
@@ -141,7 +145,10 @@ th{position:sticky;top:0;background:#2d2d30;color:var(--fg);z-index:1;font-weigh
 tbody tr:hover{background:#2c2c2e}
 #browser-rows tr{cursor:pointer}
 #browser-rows tr.selected{background:#394e3a}
-#browser-detail .section-head{margin-top:0}
+#browser-detail .section-head{margin-top:0;flex-wrap:wrap}
+#browser-answers{margin-bottom:12px}
+#browser-second-colorings h3{text-align:center;margin:12px 0 6px}
+.browser-second-coloring{padding:4px 6px}
 .timer{font:bold 38px 'Courier New',monospace;margin:6px auto}
 #speed-setup .buttons{margin-top:12px}
 .settings-panel>label,.settings-panel form>label{display:flex;flex-direction:column;gap:5px;margin:12px 0 7px}
