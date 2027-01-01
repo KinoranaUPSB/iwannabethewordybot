@@ -604,7 +604,7 @@ function renderTrainMode(){
   if(full){
     if(!lineRun){renderLineSetup();renderLineRecommendations();}
     else{
-      showLinePoolProgress(lineRun.groups);
+      if(!lineRun.seenOnly)showLinePoolProgress(lineRun.groups);
       if(lineRun.stage<4)$('line-guess').focus();
     }
   }
@@ -691,14 +691,18 @@ function startLine(groups,previousKey=null){
   if(kind==='new'){reviews.introduce(key);save();}
   hideHoverPreview();
   const answer=branch.answers[Math.floor(Math.random()*branch.answers.length)];
-  lineRun={groups,key,kind,first,branch,answer,stage:2,
+  const poolSize=groups?.reduce((total,group)=>total+group.length,0)??reviews.seen.length;
+  const seenOnly=poolSize===1;
+  lineRun={groups,key,kind,first,branch,answer,seenOnly,stage:2,
     moves:[],candidates:cards[first].answers,answerListGuess:deck.starter,expected:branch.guess,canonical:true};
   $('line-setup').hidden=true;$('line-session').hidden=false;
   const phase=reviews.state(key).phase;
-  $('line-progress').textContent=kind==='new'?'New line':kind==='due'?(phase==='review'?'Scheduled line review':'Learning line review'):
+  $('line-progress').textContent=seenOnly?'Single-line practice':kind==='new'?'New line':
+    kind==='due'?(phase==='review'?'Scheduled line review':'Learning line review'):
     phase==='review'?'Learned line practice':'Learning line practice';
   $('line-progress').hidden=false;$('line-second-result').textContent='';
-  showLinePoolProgress(groups);
+  $('line-active-progress').hidden=seenOnly;
+  if(!seenOnly)showLinePoolProgress(groups);
   if($('line-auto-second').checked)submitLineGuess(cards[first].guess,true);
   else prepareLineGuess('Second guess');
 }
@@ -716,16 +720,16 @@ function nextLine(){
   startLine(groups?.length>1?[...groups.slice(1),groups[0]]:groups,key);
 }
 function finishLine(correct,answers){
-  const reviews=scheduler.lineReviews,{key,kind}=lineRun;
+  const reviews=scheduler.lineReviews,{key,kind,seenOnly}=lineRun;
   const ahead=kind==='ahead';
-  lineRun.stage=4;lineRun.pendingRating=true;
+  lineRun.stage=4;lineRun.pendingRating=!seenOnly;
   $('line-form').hidden=true;$('line-answer-area').hidden=!answers;
   if(answers){
     $('line-answer-title').textContent='All possible answers after '+lineRun.answerListGuess;
     renderAnswers($('line-answers'),answers);
   }
   renderLineGuess();
-  if(correct&&!reviews.practiceOnly(key,ahead)){
+  if(!seenOnly&&correct&&!reviews.practiceOnly(key,ahead)){
     const grades=$('line-grade-buttons');grades.hidden=false;
     buttons(grades,['hard','good','easy'].map(rating=>[
       rating[0].toUpperCase()+rating.slice(1)+' · '+duration(reviews.grade(key,rating,{ahead,commit:false}).delay),

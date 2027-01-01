@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#121213"><title>I Wanna Be The Wordy Bot</title>
 <link rel="stylesheet" href="style.css?v=line-pool">
-<script defer src="core.js?v=terminal-line-progress"></script><script defer src="loader.js?v=full-solve"></script><script defer src="app.js?v=line-focus"></script>
+<script defer src="core.js?v=terminal-line-progress"></script><script defer src="loader.js?v=full-solve"></script><script defer src="app.js?v=single-line-practice"></script>
 </head>
 <body>
 <header class="top">
@@ -59,7 +59,9 @@
       </section>
     </article>
     <div id="line-session" hidden>
-      <p id="line-active-stats" class="coverage-line"></p><div id="line-active-meter" class="meter" role="progressbar" aria-label="Practice pool progress" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div>
+      <div id="line-active-progress" hidden>
+        <p id="line-active-stats" class="coverage-line"></p><div id="line-active-meter" class="meter" role="progressbar" aria-label="Practice pool progress" aria-valuemin="0" aria-valuemax="100"><div class="learned-fill"></div><div class="seen-fill"></div></div>
+      </div>
       <div class="buttons center line-session-actions"><button id="line-back" type="button">Back</button></div>
       <article id="line-active" class="practice panel">
         <p id="line-progress" class="sub" role="status" hidden></p>
