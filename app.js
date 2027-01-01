@@ -1,6 +1,6 @@
 'use strict';
 const {Scheduler,Speedrun,encode,decode,formatTime,duration,DEFAULTS}=SlateCore;
-const {STARTERS,SOLVERS,startersForSolver,treePath,parseTree,buildDeck,coloring,referenceAnswers,equallyGoodGuess,nextOptimalGuess}=TrainerDeck;
+const {STARTERS,SOLVERS,CUSTOM_STARTER,startersForSolver,treePath,parseTree,buildDeck,coloring,referenceAnswers,equallyGoodGuess,nextOptimalGuess}=TrainerDeck;
 let deck=null,cards={},entries={},STORAGE;
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -20,7 +20,9 @@ const PRACTICE_GUESSES=6, excludedPracticeSets=new Set(), excludedPracticeCards=
 const PRACTICE_BONUSES=[-15,-15,-15,-5,5,15];
 let practiceRound=null, practiceTimer=null, practiceStats;
 let knownWords=new Set(),allowedWords=new Set(),dictionaryWords=null;
-let referenceRequest;
+let referenceRequest,dictionaryRequest;
+let customTree=null,customWorker=null;
+const CUSTOM_TREE_STORAGE=BASE+':custom-tree:v1';
 let loadToken=0;
 function getLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 function putLocal(key,value){try{localStorage.setItem(key,value);return true;}catch{return false;}}
@@ -34,10 +36,36 @@ function loadReference(){
   })().catch(err=>{referenceRequest=null;throw err;});
   return referenceRequest;
 }
+function progressPrefix(solver,starter,custom=false){
+  return solverStorage(solver)+(custom?':custom':'')+':progress:'+starter+':';
+}
+function progressKey(next,custom=false){
+  return progressPrefix(next.solver,next.starter,custom)+(next.previousSignature??next.signature);
+}
+function migrateCustomProgress(next){
+  const previous=progressKey(next),target=progressKey(next,true);
+  for(const suffix of ['',':practice']){
+    const value=getLocal(previous+suffix);
+    if(value!==null&&getLocal(target+suffix)===null&&!putLocal(target+suffix,value))return false;
+  }
+  return true;
+}
+function clearCustomProgress(word){
+  const prefixes=[progressPrefix('wordybot',word,true)];
+  // Before custom progress had its own namespace, these words only existed as custom decks.
+  if(!STARTERS.includes(word))prefixes.push(progressPrefix('wordybot',word));
+  try{
+    for(let index=localStorage.length-1;index>=0;index--){
+      const key=localStorage.key(index);
+      if(prefixes.some(prefix=>key?.startsWith(prefix)))localStorage.removeItem(key);
+    }
+    return true;
+  }catch{return false;}
+}
 function loadProgress(){
   storageBlocked=false;$('save-error').hidden=true;
   const storageSignature=deck.previousSignature??deck.signature;
-  STORAGE=solverStorage(deck.solver)+':progress:'+deck.starter+':'+storageSignature;
+  STORAGE=progressKey(deck,deck.starterChoice===CUSTOM_STARTER);
   scheduler=null;
   try{
     let raw=localStorage.getItem(STORAGE);
@@ -49,8 +77,8 @@ function loadProgress(){
   }catch(err){storageBlocked=true;showError('Browser storage is unavailable. Export progress manually in Settings.');}
   scheduler ||=new Scheduler(deck);
 }
-function activateDeck(next){
-  deck=next;cards=deck.cards;entries={...cards};
+function activateDeck(next,starterChoice){
+  deck={...next,starterChoice};cards=deck.cards;entries={...cards};
   if(deck.solvedAnswer)entries['22222']={pattern:'22222',guess:'Solved',count:1,answers:[deck.solvedAnswer]};
   knownWords=new Set(Object.values(deck.lines).flatMap(line=>line.map(step=>step.guess)));
   applyDictionary();loadProgress();
@@ -60,41 +88,119 @@ function activateDeck(next){
   current=null;previous=null;feedback=null;filter=Array(5).fill('*');selectedBrowser=null;swapTarget=null;run=null;runKeys=[];view='train';customPoolExpanded=true;
   for(const id of ['search','transfer','transfer-feedback','weights-feedback','set-size-feedback'])$(id)[id==='search'||id==='transfer'?'value':'textContent']='';
   $('set-filter').value='all';$('status-filter').value='all';$('sort').value='freq';
-  $('starter').value=deck.starter;
+  $('starter').value=starterChoice;
+  if(starterChoice===CUSTOM_STARTER)$('starter').selectedOptions[0].textContent=deck.starter;
+  $('settings-heading').hidden=false;
+  $('deck-settings').hidden=false;
   $('solver').value=deck.solver;
   document.title=deck.starter+' · '+SOLVERS[deck.solver]+' — Wordle recall trainer';
-  $('deck-missing').hidden=true;$('train').hidden=false;$('main-nav').hidden=false;renderTrainMode();
+  $('deck-missing').hidden=true;$('main-nav').hidden=false;
+  for(const section of document.querySelectorAll('.view'))section.hidden=section.id!==view;
+  renderTrainMode();
   for(const b of document.querySelectorAll('nav button[data-view]'))b.disabled=false;
   updateNavigation();
-  putLocal(BASE+':starter',deck.starter);
+  putLocal(BASE+':starter',starterChoice);
   putLocal(BASE+':solver',deck.solver);
   updateStats();if(!scheduler.seen.length&&scheduler.canIntroduce)readyToStart();else nextCard();
 }
-async function selectDeck(starter,solver){
-  if(!STARTERS.includes(starter)||!Object.hasOwn(SOLVERS,solver))return;
+function customStarterDraft(){
+  return $('custom-starter-word').value.trim().toUpperCase();
+}
+function updateCustomBuildButton(){
+  const word=customStarterDraft();
+  const unchanged=deck?.starterChoice===CUSTOM_STARTER&&word===deck.starter;
+  $('custom-starter-build').disabled=$('custom-starter-word').disabled||!/^[A-Z]{5}$/.test(word)||unchanged;
+}
+function cancelCustomBuild(keepProgress=false){
+  customWorker?.terminate();customWorker=null;
+  if(keepProgress)return;
+  $('custom-starter-word').disabled=false;updateCustomBuildButton();
+  $('custom-starter-progress').hidden=true;$('custom-starter-status').textContent='';
+}
+function readCustomTree(){
+  if(customTree)return customTree;
+  try{return JSON.parse(getLocal(CUSTOM_TREE_STORAGE));}catch{return null;}
+}
+function showCustomSetup(){
+  view='settings';
+  $('settings-heading').hidden=true;
+  $('deck-missing').hidden=true;
+  $('settings').hidden=false;
+  updateNavigation();
+}
+async function selectDeck(starter,solver,generated=null){
+  if((!STARTERS.includes(starter)&&starter!==CUSTOM_STARTER)||!Object.hasOwn(SOLVERS,solver))return;
   const available=startersForSolver(solver);
   if(!available.includes(starter))starter=available[0];
   if(run&&!run.failed&&!run.completed&&!confirm('Abandon this speedrun?')){
-    $('starter').value=deck.starter;$('solver').value=deck.solver;return;
+    $('starter').value=deck.starterChoice;$('solver').value=deck.solver;return;
   }
   if(scheduler&&current&&feedback?.hit&&!feedback.committed)commitRating('good');
   if(scheduler)commitLineRating('good');
   if(scheduler)save();
+  cancelCustomBuild(Boolean(generated));
   hideHoverPreview();stopTimer();stopPracticeTimer();run=null;current=null;feedback=null;scheduler=null;deck=null;
-  const token=++loadToken;
-  const path=treePath(starter,solver);
-  for(const option of $('starter').options)option.disabled=!available.includes(option.value);
+  const token=++loadToken,isCustom=starter===CUSTOM_STARTER,previousCustom=readCustomTree();
+  for(const option of $('starter').options){
+    option.disabled=!available.includes(option.value);
+    if(option.value===CUSTOM_STARTER){
+      option.hidden=solver!=='wordybot';
+      option.textContent=previousCustom?.word??'Custom';
+    }
+  }
   $('starter').value=starter;$('solver').value=solver;
-  $('save-error').hidden=true;$('deck-missing').hidden=false;$('deck-message').textContent='Loading '+SOLVERS[solver]+' '+starter+'…';
-  $('train-controls').hidden=true;$('main-nav').hidden=true;for(const v of document.querySelectorAll('.view'))v.hidden=true;
-  for(const b of document.querySelectorAll('nav button[data-view]'))b.disabled=true;
+  $('custom-starter-setup').hidden=!isCustom;$('deck-settings').hidden=true;
+  $('save-error').hidden=true;$('deck-missing').hidden=false;
+  $('train-controls').hidden=true;$('main-nav').hidden=true;
+  for(const section of document.querySelectorAll('.view'))section.hidden=true;
+  for(const button of document.querySelectorAll('nav button[data-view]'))button.disabled=true;
+
+  if(isCustom){
+    putLocal(BASE+':starter',starter);putLocal(BASE+':solver',solver);
+    const saved=generated??previousCustom;
+    $('custom-starter-word').value=saved?.word??'';
+    showCustomSetup();
+    if(!saved){updateCustomBuildButton();return;}
+    $('custom-starter-build').disabled=true;$('custom-starter-word').disabled=true;
+    try{
+      const [answers,allowed]=await Promise.all([loadReference(),loadDictionary()]);
+      if(!allowed.has(saved.word))throw Error('Invalid word');
+      const next={...await buildDeck(saved.tree,saved.word,answers,{customStarter:true}),solver};
+      if(token!==loadToken)return;
+      const replacing=generated&&previousCustom&&previousCustom.word!==saved.word;
+      if(!generated&&!saved.separateProgress){
+        if(migrateCustomProgress(next)){
+          customTree={...saved,separateProgress:true};
+          putLocal(CUSTOM_TREE_STORAGE,JSON.stringify(customTree));
+        }
+      }else if(generated){
+        customTree={...generated,separateProgress:true};
+        const stored=putLocal(CUSTOM_TREE_STORAGE,JSON.stringify(customTree));
+        const cleared=!stored||!replacing||clearCustomProgress(previousCustom.word);
+        $('custom-starter-status').textContent=!stored?'Tree ready for this session. Browser storage is unavailable.':
+          cleared?'Tree ready.':'Tree ready. The previous word’s progress could not be erased from browser storage.';
+      }
+      activateDeck(next,starter);
+    }catch(error){
+      if(token!==loadToken)return;
+      $('custom-starter-status').textContent='Could not load the custom tree. '+error.message;
+    }finally{
+      if(token===loadToken){
+        $('custom-starter-word').disabled=false;updateCustomBuildButton();
+        $('custom-starter-progress').hidden=true;
+      }
+    }
+    return;
+  }
+
+  $('deck-message').textContent='Loading '+SOLVERS[solver]+' '+starter+'…';
   try{
-    const answers=await loadReference();
+    const answers=await loadReference(),path=treePath(starter,solver);
     const res=await fetch(path,{cache:'no-cache'});
     if(!res.ok)throw Error('Tree file unavailable at '+path+'.');
     const next=await buildDeck(parseTree(await res.text()),starter,answers);
     if(token!==loadToken)return;
-    activateDeck({...next,solver});
+    activateDeck({...next,solver},starter);
   }catch(err){
     if(token!==loadToken)return;
     $('deck-message').textContent='Cannot load '+SOLVERS[solver]+' '+starter+': '+err.message;
@@ -113,17 +219,59 @@ function applyDictionary(){
   allowedWords=new Set([...(dictionaryWords||[]),...knownWords]);
   if(run)run.allowed=allowedWords;
 }
-async function initDictionary(){
-  try{
+function loadDictionary(){
+  dictionaryRequest ||= (async()=>{
     const res=await fetch('wordle_allowed.txt',{cache:'no-cache'});
-    if(!res.ok)return;
+    if(!res.ok)throw Error('Could not load wordle_allowed.txt.');
     const words=new Set((await res.text()).toUpperCase().trim().split(/\s+/));
     const answers=await loadReference();
-    if([...words].some(w=>!/^[A-Z]{5}$/.test(w))||[...answers].some(w=>!words.has(w)))return;
+    if([...words].some(w=>!/^[A-Z]{5}$/.test(w))||[...answers].some(w=>!words.has(w)))throw Error('Invalid Wordle guess list.');
     dictionaryWords=words;
     applyDictionary();
-  }catch{}
+    return words;
+  })().catch(error=>{dictionaryRequest=null;throw error;});
+  return dictionaryRequest;
 }
+$('custom-starter-word').addEventListener('input',updateCustomBuildButton);
+$('custom-starter-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('custom-starter-build'),input=$('custom-starter-word');
+  updateCustomBuildButton();
+  if(button.disabled||$('starter').value!==CUSTOM_STARTER)return;
+  const word=customStarterDraft(),token=loadToken;
+  const progress=$('custom-starter-progress'),status=$('custom-starter-status');
+  button.disabled=true;input.disabled=true;
+  status.textContent='Checking the starting word…';progress.value=0;progress.hidden=false;
+  function fail(message){
+    if(token!==loadToken)return;
+    cancelCustomBuild();
+    status.textContent=message;
+  }
+  try{
+    const [answers,allowed]=await Promise.all([loadReference(),loadDictionary()]);
+    if(token!==loadToken)return;
+    if(!allowed.has(word)){fail('Invalid word');input.focus();return;}
+    const previous=readCustomTree()?.word;
+    if(previous&&previous!==word&&!confirm('Replace '+previous+' with '+word+'? All saved progress and practice statistics for the previous custom word will be erased.')){
+      input.value=previous;cancelCustomBuild();input.focus();return;
+    }
+    customWorker=new Worker('entropy-worker.js?v=1');
+    customWorker.onmessage=({data})=>{
+      if(token!==loadToken)return;
+      if(data.error){fail('Could not build the tree. '+data.error);return;}
+      if(data.tree){
+        progress.value=100;
+        status.textContent='Checking the finished tree…';
+        selectDeck(CUSTOM_STARTER,'wordybot',{word,tree:data.tree});
+      }else{
+        progress.value=data.value;
+        status.textContent=data.stage+' · '+data.value+'%';
+      }
+    };
+    customWorker.onerror=()=>fail('Could not run the entropy solver.');
+    customWorker.postMessage({starter:word,answers:[...answers],allowed:[...allowed]});
+  }catch(error){fail('Could not build the tree. '+error.message);}
+});
 function board(el,pattern,compare=null,clicker=null){
   renderTiles(el,deck.starter,pattern,compare,clicker);
 }
@@ -1375,6 +1523,7 @@ function switchView(target){
   else if(target==='settings')renderSettings();
 }
 function setTrainModes(open,focus=true){
+  open=open&&Boolean(scheduler);
   $('train-mode-menu').hidden=!open;
   $('train-tab').setAttribute('aria-expanded',String(open));
   if(open&&focus)$('train-mode-'+trainMode).focus();
@@ -1403,5 +1552,5 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&!$('train-mode-menu').hidden){setTrainModes(false);$('train-tab').focus();}
 });
 const savedStarter=getLocal(BASE+':starter'),savedSolver=normalizeSolver(getLocal(BASE+':solver'));
-selectDeck(STARTERS.includes(savedStarter)?savedStarter:'SALET',Object.hasOwn(SOLVERS,savedSolver)?savedSolver:'wordybot');
-initDictionary();
+selectDeck(savedStarter===CUSTOM_STARTER||STARTERS.includes(savedStarter)?savedStarter:'SALET',Object.hasOwn(SOLVERS,savedSolver)?savedSolver:'wordybot');
+loadDictionary().catch(()=>{});

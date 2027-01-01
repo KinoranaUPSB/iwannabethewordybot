@@ -1,5 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const {buildEntropyTree}=require('./entropy-wordle');
 const {Scheduler,encode,decode}=require('./core.js');
 const {STARTERS,startersForSolver,coloring,parseTree,buildDeck,referenceAnswers,treePath,equallyGoodGuess}=require('./loader.js');
 const ref=new Set(fs.readFileSync('wordle_answers.txt','utf8').toUpperCase().trim().split(/\s+/));
@@ -149,7 +150,8 @@ function assertSolverLines(deck,tree){
   await assert.rejects(buildDeck(fixture('SALET',[...ref]),'REAST',ref),/not for/);
   await assert.rejects(buildDeck(fixture('SLATE',['SLATE','CRATE']),'SLATE',ref),/must contain the .* answers/);
   assert.deepEqual(startersForSolver('gev'),['SALET']);
-  for(const solver of ['olsen','wordybot'])assert.deepEqual(startersForSolver(solver),STARTERS);
+  assert.deepEqual(startersForSolver('olsen'),STARTERS);
+  assert.deepEqual(startersForSolver('wordybot'),[...STARTERS,'custom']);
   const gevTree=parseTree(fs.readFileSync(treePath('SALET','gev'),'utf8'));
   const gev=await buildDeck(gevTree,'SALET',ref);
   assertSolverLines(gev,gevTree);
@@ -167,7 +169,16 @@ function assertSolverLines(deck,tree){
   assert(Object.values(gev.lines).every(line=>line.every(step=>allowed.has(step.guess))));
   assert.notEqual(gev.signature,decks.SALET.deck.signature);
   assert.throws(()=>new Scheduler(gev,decks.SALET.export()),/does not match/);
-  console.log('PASS loader: all 13 shipped decks and solver lines, GEV EV fields, and invalid tree rejection.');
+  const progress=[];
+  const customTree=buildEntropyTree('CRONY',allowed,ref,value=>progress.push(value));
+  const custom=await buildDeck(customTree,'CRONY',ref,{customStarter:true});
+  assertSolverLines(custom,customTree);
+  assert.deepEqual(custom.lines.CRONY,[{guess:'CRONY',pattern:'22222'}]);
+  assert.equal(progress[0],0);
+  assert.equal(progress.at(-1),99);
+  assert(progress.every((value,index)=>!index||value>=progress[index-1]));
+  assert.throws(()=>buildEntropyTree('ZZZZZ',allowed,ref),/Invalid Wordle/);
+  console.log('PASS loader: all 13 shipped decks, a generated custom deck, GEV EV fields, and invalid tree rejection.');
   if(process.argv[2]){
     const source=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
     const original=await buildDeck(parseTree('export default '+JSON.stringify(raw(source.tree))+';'),'SLATE',ref);

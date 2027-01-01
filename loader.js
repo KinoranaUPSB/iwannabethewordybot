@@ -2,7 +2,8 @@
   'use strict';
   const STARTERS=['SALET','REAST','CRATE','TRACE','SLATE','CRANE'];
   const SOLVERS={olsen:'Olsen',wordybot:'WordyBot',gev:'GEV'};
-  const startersForSolver=solver=>solver==='gev'?['SALET']:STARTERS;
+  const CUSTOM_STARTER='custom';
+  const startersForSolver=solver=>solver==='gev'?['SALET']:solver==='wordybot'?[...STARTERS,CUSTOM_STARTER]:STARTERS;
   const filename=starter=>starter.toLowerCase()+'.tree.total.js';
   const treePath=(starter,solver)=>'data/'+solver+'/'+filename(starter);
   const word=value=>{
@@ -126,8 +127,9 @@
     const hash=await crypto.subtle.digest('SHA-256',bytes);
     return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
   }
-  async function buildDeck(tree,starter,reference){
-    if(!STARTERS.includes(starter))throw Error('Unknown starter.');
+  async function buildDeck(tree,starter,reference,{customStarter=false}={}){
+    if(customStarter)word(starter);
+    else if(!STARTERS.includes(starter))throw Error('Unknown starter.');
     function convert(n){
       if(n.terminal)return word(n.guess);
       const map={};
@@ -176,6 +178,6 @@
     if(typeof tree.previousSignature==='string'&&/^[a-f0-9]{64}$/.test(tree.previousSignature))deck.previousSignature=tree.previousSignature;
     return deck;
   }
-  root.TrainerDeck={STARTERS,SOLVERS,startersForSolver,filename,treePath,coloring,parseTree,buildDeck,referenceAnswers,signature,equallyGoodGuess,nextOptimalGuess};
+  root.TrainerDeck={STARTERS,SOLVERS,CUSTOM_STARTER,startersForSolver,filename,treePath,coloring,parseTree,buildDeck,referenceAnswers,signature,equallyGoodGuess,nextOptimalGuess};
   if(typeof module!=='undefined')module.exports=root.TrainerDeck;
 })(globalThis);
